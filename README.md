@@ -26,7 +26,10 @@ Control4 OS 3.4.1 or later.
 Open **Set Up Locks** on the account driver, if available. Choose a room for
 each lock you want to add, select **Review selection**, then select **Add
 selected locks**. Review leaves the project alone until you confirm. The list
-marks locks that are already assigned. Existing drivers stay in their rooms.
+marks locks that are already assigned. Existing drivers stay in their rooms. If
+setup asks you to check an existing driver, look in the selected room before
+adding another. If the Schlage Lock driver is already there, finish setup in its
+**Properties**.
 
 To add a lock manually, add a **Schlage Lock** driver in the desired room. If
 Composer doesn't list it, import the standalone `schlage_lock.c4z` through

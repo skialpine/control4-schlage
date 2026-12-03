@@ -367,12 +367,14 @@ local ok, err, output = T.capture(function()
   T.falsy("ultra never enables handler traces", DEBUGPRINT)
   Properties["Log Mode"] = "Off"
   OnPropertyChanged("Log Mode")
+  local renewal_started = os.time()
   local renewed, renewal_error, renewal_output = T.capture(function()
     ExecuteCommand("LUA_ACTION", { ACTION = "Renew_Session" })
     requests[#requests].callback(nil, 200, {}, {
       AuthenticationResult = { AccessToken = tokens[3], IdToken = tokens[4], ExpiresIn = 3600 },
     })
   end)
+  local renewal_finished = os.time()
   T.truthy("renewal runs with logging off", renewed, renewal_error)
   T.contains("renewal start always visible", renewal_output, "Schlage session renewal requested.")
   T.contains("renewal completion always visible", renewal_output, "Schlage session renewal succeeded.")
@@ -386,10 +388,13 @@ local ok, err, output = T.capture(function()
   end
   Properties["Log Mode"] = "Print and Log"
   OnPropertyChanged("Log Mode")
-  T.eq(
+  local renewal_times = {}
+  for epoch = renewal_started, renewal_finished do
+    renewal_times[os.date("%Y-%m-%d %H:%M:%S %Z", epoch)] = true
+  end
+  T.truthy(
     "successful renewal leaves a visible controller-local timestamp",
-    properties["Last Session Renewal"],
-    os.date("%Y-%m-%d %H:%M:%S %Z")
+    renewal_times[properties["Last Session Renewal"]]
   )
   T.eq("renewed session returns to signed in", properties["Driver Status"], "signed_in")
   requests[#requests].callback(nil, 200, {}, JSON:newArray({}))

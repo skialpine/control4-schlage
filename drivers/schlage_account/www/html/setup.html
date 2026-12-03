@@ -23,6 +23,7 @@
   </div>
   <section class="card" aria-label="Discovered locks">
     <p>Choose a room for each lock you want to add.</p>
+    <p id="setup-result" class="setup-message" role="status" aria-live="polite" hidden></p>
     <p id="status" class="setup-message" role="status" aria-live="polite">Loading discovered locks…</p>
     <form id="selection" hidden>
       <table>
@@ -69,19 +70,28 @@
     byId("back").disabled = !!pending;
   }
 
+  function showResult(text) {
+    var element = byId("setup-result");
+    element.textContent = text;
+    element.hidden = !text;
+  }
+
   function request(action, params, done, timeout) {
     if (pending) return;
     var id = requestPrefix + "-" + (++nextRequest);
-    var timer = setTimeout(function () {
-      pending = null;
-      done({ error: "The driver did not reply. Refresh the list before trying again." });
-      rendering();
-    }, timeout || 12000);
+    function failed() {
+      receive({ request: id, error: action === "apply" ?
+        "Setup could not be confirmed. Refresh the list before trying again." :
+        "The driver did not reply. Refresh the list before trying again." });
+    }
+    var timer = setTimeout(failed, timeout || 12000);
     pending = { id: id, timer: timer, done: done };
     params.request = id;
     params.action = action;
     rendering();
-    Kit.sendCommand("SCHLAGE_SETUP", params);
+    Kit.sendCommand("SCHLAGE_SETUP", params).then(function (response) {
+      if (response === null && Kit.apiHost) failed();
+    }, failed);
   }
 
   function receive(result) {
@@ -99,18 +109,23 @@
     var kept = Object.create(null);
     result.locks.forEach(function (lock) {
       var row = body.insertRow();
-      row.insertCell().textContent = lock.name;
+      row.insertCell().textContent = lock.label;
       var cell = row.insertCell();
       if (lock.assigned) {
         cell.textContent = "Already set up";
         return;
       }
 
+      if (lock.needs_attention) {
+        cell.textContent = "Check existing driver in Composer";
+        return;
+      }
+
       var select = document.createElement("select");
-      select.setAttribute("aria-label", "Room for " + lock.name);
+      select.setAttribute("aria-label", "Room for " + lock.label);
       select.add(new Option("Skip this lock", ""));
       result.rooms.forEach(function (room) {
-        select.add(new Option(room.name, String(room.id)));
+        select.add(new Option(room.label, String(room.id)));
         if (choices[lock.id] === room.id) kept[lock.id] = room.id;
       });
       select.value = kept[lock.id] ? String(kept[lock.id]) : "";
@@ -125,7 +140,7 @@
     choices = kept;
   }
 
-  function refresh(summary) {
+  function refresh() {
     if (pending) return;
     review = null;
     message("Loading discovered locks…");
@@ -137,11 +152,11 @@
       }
       state = result;
       draw(state);
-      message(summary || (state.busy ? "Setup is already in progress." :
+      message(state.busy ? "Setup is already in progress." :
         !state.ready ? "Sign in on the Properties tab and wait for lock discovery." :
         !state.locks.length ? "No supported locks were discovered." :
         !state.rooms.length ? "Add a room to the project before setting up locks." :
-        state.locks.every(function (lock) { return lock.assigned; }) ? "All discovered locks are already set up." : ""));
+        state.locks.every(function (lock) { return lock.assigned; }) ? "All discovered locks are already set up." : "");
     });
   }
 
@@ -150,6 +165,7 @@
     event.preventDefault();
     var selectedLocks = selected();
     if (!selectedLocks.length) return;
+    showResult("");
     request("preview", { choices: selectedLocks }, function (result) {
       if (result.error) return message(result.error);
       review = result;
@@ -180,7 +196,9 @@
       var summary = result.error || (result.added + " added, " + result.kept +
         " already set up, " + result.incomplete + " incomplete.");
       if (result.interrupted) summary += " Discovery or the project changed. Review remaining locks again.";
-      refresh(summary);
+      if (result.needs_attention) summary += " A driver may already exist. Check it in Composer before adding another.";
+      showResult(summary);
+      refresh();
     }, 15000 + confirmed.items.length * 35000);
   });
 

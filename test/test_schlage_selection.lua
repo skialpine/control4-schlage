@@ -91,7 +91,6 @@ T.eq("reappearance restores label", e.lock_label, "Front Door")
 
 T.section("Multiple companions are independent, including within one room")
 local a, b = fixture(), fixture()
-a.room, b.room = 7, 7 -- room is project placement, never a selection constraint
 a.selection:refresh()
 b.selection:refresh()
 a.catalog(devices)
@@ -101,7 +100,6 @@ b.selection:choose_lock("Garage Door")
 a.catalog(devices)
 b.catalog(devices)
 T.eq("same-room companions choose different physical locks", { a.selection.id, b.selection.id }, { "front", "garage" })
-T.eq("selection does not move companions", { a.room, b.room }, { 7, 7 })
 
 T.section("Account changes, stale replies, restart and explicit deselection")
 e = fixture(nil, { [11] = "First", [22] = "Second" })

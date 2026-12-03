@@ -39,7 +39,10 @@ T.section("Discovery and review leave the project untouched")
 local state = setup:state()
 T.eq("supported locks only", #state.locks, 2)
 T.eq("available and existing companion status", { state.locks[1].assigned, state.locks[2].assigned }, { false, true })
-T.eq("project rooms", state.rooms, { { id = FRONT, name = "Foyer" }, { id = GARAGE, name = "Garage" } })
+T.eq("project rooms", state.rooms, {
+  { id = FRONT, name = "Foyer", label = "Foyer" },
+  { id = GARAGE, name = "Garage", label = "Garage" },
+})
 T.excludes("no raw Schlage IDs or scopes reach the tab", JSON:encode(state), "-device")
 T.excludes("no account scope reaches the tab", JSON:encode(state), "account-scope")
 T.truthy("an already assigned lock is rejected", setup:preview({ { id = garage, room = FRONT } }).error)
@@ -130,8 +133,110 @@ T.eq("no second add after invalidation", ShimPendingAdds(), 0)
 T.eq(
   "the partial result tells the installer to review again",
   result,
-  { added = 1, kept = 0, incomplete = 1, interrupted = true }
+  { added = 0, kept = 0, incomplete = 2, interrupted = true, needs_attention = true }
 )
+
+T.section("An incomplete attempt cannot create a duplicate on retry")
+local function plan_device(id, name)
+  bridge:ingest("audit-scope", { { id = id, name = name, supported = true } })
+  local binding = bridge.registry:binding(id).bindingId
+  return binding, setup:preview({ { id = binding, room = FRONT } })
+end
+local binding, attempt = plan_device("failed-bind", "Test failed bind")
+local native_bind = C4.Bind
+C4.Bind = function() end
+setup:apply(attempt.token, receive)
+ShimAnswerAdds()
+ShimFireTimers()
+C4.Bind = native_bind
+T.eq("failed bind requires inspection", result, { added = 0, kept = 0, incomplete = 1, needs_attention = true })
+T.truthy(
+  "blocked retry is visible after recreating the setup object",
+  Setup.new(function()
+    return bridge
+  end)
+    :state().locks[1].needs_attention
+)
+T.truthy("the same-room retry cannot be previewed", setup:preview({ { id = binding, room = FRONT } }).error)
+T.eq("no second add after a bind failure", ShimPendingAdds(), 0)
+
+binding, attempt = plan_device("slow-add", "Test late add")
+setup:apply(attempt.token, receive)
+ShimFireTimers("Companions.Add." .. tostring(binding))
+T.eq("timed-out add requires inspection", result, { added = 0, kept = 0, incomplete = 1, needs_attention = true })
+T.truthy("a retry in a different room is blocked", setup:preview({ { id = binding, room = GARAGE } }).error)
+T.eq("only the original Director request remains", ShimPendingAdds(), 1)
+ShimAnswerAdds()
+local late_child = next(C4:GetBoundConsumerDevices(C4:GetDeviceID(), binding))
+T.eq(
+  "only the originally confirmed room gets the late companion",
+  C4:GetDevices({ DeviceIds = tostring(late_child) })[late_child].roomId,
+  FRONT
+)
+
+T.section("Signing out while the last placement is pending is reported as interrupted")
+binding, attempt = plan_device("during-signout", "Test sign-out")
+setup:apply(attempt.token, receive)
+setup:invalidate()
+bridge:invalidate()
+ShimAnswerAdds()
+ShimFireTimers()
+T.eq(
+  "last placement cannot be reported as confirmed on an obsolete account",
+  result,
+  { added = 0, kept = 0, incomplete = 1, interrupted = true, needs_attention = true }
+)
+
+local obsolete_child = next(C4:GetBoundConsumerDevices(C4:GetDeviceID(), binding))
+C4:Unbind(obsolete_child, Registry.INPUT)
+local _, repeat_attempt = plan_device("during-signout", "Test sign-out")
+T.truthy("an acknowledged placement does not leave a stale retry block once detached", repeat_attempt.token)
+
+ShimSetDriverFiles({})
+binding, attempt = plan_device("missing-during-signout", "Test missing package")
+setup:apply(attempt.token, receive)
+setup:invalidate()
+bridge:invalidate()
+ShimAnswerAdds()
+T.eq(
+  "a missing driver during sign-out is interrupted without requiring inspection",
+  result,
+  { added = 0, kept = 0, incomplete = 1, interrupted = true }
+)
+ShimSetDriverFiles({ Registry.DRIVER })
+binding, repeat_attempt = plan_device("missing-during-signout", "Test missing package")
+T.truthy("explicit rejection allows retry after the file is restored", repeat_attempt.token)
+
+T.section("Duplicate room and lock names are distinguishable in selection and review")
+project[GARAGE].deviceName = project[FRONT].deviceName
+bridge:ingest("duplicates-scope", {
+  { id = "duplicate-lock-alpha", name = "Door", supported = true },
+  { id = "duplicate-lock-beta", name = "Door", supported = true },
+})
+state = setup:state()
+T.neq("room labels differ", state.rooms[1].label, state.rooms[2].label)
+T.neq("lock labels differ", state.locks[1].label, state.locks[2].label)
+reviewed = setup:preview({
+  { id = state.locks[1].id, room = state.rooms[1].id },
+  { id = state.locks[2].id, room = state.rooms[2].id },
+})
+T.eq("review preserves both distinguishing labels", reviewed.items, {
+  { name = state.locks[1].label, room = state.rooms[1].label },
+  { name = state.locks[2].label, room = state.rooms[2].label },
+})
+setup:apply(reviewed.token, receive)
+ShimAnswerAdds()
+ShimFireTimers()
+T.eq("the second add starts after the first placement settles", ShimPendingAdds(), 1)
+ShimAnswerAdds()
+ShimFireTimers()
+T.eq("both placements are confirmed", result, { added = 2, kept = 0, incomplete = 0 })
+for index, lock in ipairs(state.locks) do
+  local companion = next(C4:GetBoundConsumerDevices(C4:GetDeviceID(), lock.id))
+  local placed = C4:GetDevices({ DeviceIds = tostring(companion) })[companion]
+  T.eq("duplicate lock " .. index .. " retains its original name", placed.deviceName, "Door")
+  T.eq("duplicate lock " .. index .. " is bound in the selected room", placed.roomId, state.rooms[index].id)
+end
 
 tcp.restore()
 T.finish()
