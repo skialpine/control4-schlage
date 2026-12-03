@@ -7,8 +7,8 @@ CORE1 / OS 3.4.3.741643-res test system. Native authentication, discovery,
 renewal, restart recovery, lock/unlock, and live app updates for reported
 external bolt changes are verified. The user has checked both installed driver
 versions and both Documentation tabs. Delivery acceptance (6.3) is complete.
-Rollback (6.4) was closed by explicit user acceptance. Hardware task 6.1 is now complete. The remaining task is outage/recovery
-(6.2). The user now reports
+Rollback (6.4) and outage/recovery (6.2) were closed by explicit user acceptance.
+Hardware task 6.1 is complete. The user also reports
 successful loading and basic operation on CORE5 / OS 4.3; advanced checks on
 that controller and its current exact build remain unrecorded.
 
@@ -1283,3 +1283,19 @@ written. Asset hashes and sizes are in native-preview-build.json.
 Stable/Latest still returns v2026110802-beta.1. No new controller acceptance is
 claimed, and deferred hardware testing remains open. Automatic companion setup
 is not enabled by this maintenance update.
+
+### Cable disconnect and recovery (2026-12-03)
+
+Before the test, the account renewed its Schlage session and both bound lock
+drivers were online. The user disconnected the test controller's network cable
+for about three minutes while leaving the controller powered on.
+
+At the first read after reconnecting, both lock drivers reported **Offline** and
+the account reported a transport error. At the next successful poll, both
+reported **Online** with fresh observations. The account recovered without
+another sign-in, and both locks retained their bindings.
+
+The user accepted this live result for task 6.2. The test did not measure
+request volume or project responsiveness during the outage, force a Schlage
+rejection, exercise an expired unlock, or inspect credentials. Reboot recovery
+had been verified earlier.
