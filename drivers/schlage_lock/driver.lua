@@ -119,8 +119,10 @@ local function present(state)
   if management and companion then
     local changed = management:identity(companion.identity.id, companion.identity.scope)
     if not state.online then
+      if management_online then
+        management:users(nil, false)
+      end
       management_online = false
-      management:users_available(false)
     elseif not management_online or changed then
       management_online = true
       read_management("users_probe", function(rows)
@@ -240,6 +242,17 @@ function OnDriverLateInit()
   end, function(status)
     C4:UpdateProperty("User Codes Status", status)
   end)
+  -- Lock proxy capabilities persist across upgrades. Start with History and
+  -- enable the read-only Users list once the account confirms it is available.
+  for name, value in pairs({
+    has_internal_history = "True",
+    max_users = "0",
+    can_add_remove_user = "False",
+    can_edit_user = "False",
+    can_edit_user_pin = "False",
+  }) do
+    C4:SendToProxy(5001, "CAPABILITY_CHANGED", { NAME = name, VALUE = value }, "NOTIFY")
+  end
   selection = Selection.new({
     store = persist,
     provider = provider,

@@ -140,16 +140,21 @@ T.falsy("wrong request cannot answer", companion:take_management(account_id, "1"
 T.truthy("matching reply accepted", companion:take_management(account_id, "1", "history", "2", { rows = {} }))
 companion:read_management("history", receive)
 companion:refresh()
-T.falsy("rebind discards the previous reply", companion:take_management(account_id, "1", "history", "3", { rows = {} }))
+T.eq("refresh completes the interrupted History request", replies[2].err, "management_unavailable")
+T.falsy(
+  "refresh discards the previous reply",
+  companion:take_management(account_id, "1", "history", "3", { rows = {} })
+)
 companion:read_management("users", receive)
 provider = 999
 T.falsy(
   "changing the binding immediately invalidates the sender",
   companion:take_management(account_id, "4", "users", "5", { rows = {} })
 )
-T.eq("only the current reply was used", #replies, 1)
+T.eq("the stale replies did not complete a request", #replies, 2)
 clock.run(45000)
-T.eq("a request without a valid reply ends on timeout", replies[2].err, "transport_error")
+T.eq("a request without a valid reply ends on timeout", replies[3].err, "transport_error")
+T.eq("the aborted History timer did not fire a second callback", #replies, 3)
 provider = account_id
 companion:refresh()
 companion:read_management("users", receive)
@@ -172,7 +177,18 @@ T.truthy(
     { rows = { { id = "sample", pin = "0042" } } }
   )
 )
-T.eq("PIN is forwarded only in the matching reply", replies[3].rows[1].pin, "0042")
+T.eq("PIN is forwarded only in the matching reply", replies[4].rows[1].pin, "0042")
 T.eq("completed requests retain no PIN rows", next(companion.management), nil)
+companion:read_management("users", receive)
+companion:refresh()
+T.eq("refresh completes the interrupted Users request", replies[5].err, "management_unavailable")
+companion:read_management("users_probe", function()
+  error("refresh should discard a background probe")
+end)
+companion:refresh()
+companion:read_management("history", receive)
+companion:suspend()
+clock.run(45000)
+T.eq("suspending a lock discards its outstanding request", #replies, 5)
 clock.restore()
 T.finish()

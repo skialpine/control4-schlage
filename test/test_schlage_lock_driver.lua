@@ -206,6 +206,10 @@ local ok, failure, trace = T.capture(function()
   })
 end)
 T.truthy("driver forwards the Users response", ok, failure)
+T.eq("successful Users read enables the native Users list", last("CAPABILITY_CHANGED").params, {
+  NAME = "max_users",
+  VALUE = "250",
+})
 T.contains("the PIN reaches the native Users proxy", last("USERS").params, "<passcode>067842</passcode>")
 T.excludes("the driver trace does not contain the PIN", trace, "067842")
 T.excludes(
@@ -352,6 +356,20 @@ in_init = false
 T.eq("live companion Init publishes no properties, lists, or variable values", early_updates, {})
 T.eq("live companion Init sends no proxy messages", #messages, old_message_count)
 OnDriverLateInit("DIT_UPDATING")
+local capabilities = {}
+for index = old_message_count + 1, #messages do
+  local message = messages[index]
+  if message.binding == 5001 and message.command == "CAPABILITY_CHANGED" then
+    capabilities[message.params.NAME] = message.params.VALUE
+  end
+end
+T.eq("upgrade resets persisted History and Users capabilities on the native lock proxy", capabilities, {
+  has_internal_history = "True",
+  max_users = "0",
+  can_add_remove_user = "False",
+  can_edit_user = "False",
+  can_edit_user_pin = "False",
+})
 T.eq("LateInit publishes companion offline until a fresh snapshot", variables.ONLINE, "0")
 ExecuteCommand("SCHLAGE_SNAPSHOT", {
   SOURCE = "42",

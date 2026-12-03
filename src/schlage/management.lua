@@ -88,7 +88,13 @@ local function reported_pin(record)
     return nil
   end
   if length == nil then
-    length = math.max(4, #code)
+    if type(record.accessCode) == "string" and #code >= 4 and #code <= 8 then
+      return code
+    end
+    return nil
+  end
+  if type(record.accessCode) == "string" and #code ~= length then
+    return nil
   end
   if type(length) ~= "number" or length < 4 or length > 8 or length % 1 ~= 0 or #code > length then
     return nil

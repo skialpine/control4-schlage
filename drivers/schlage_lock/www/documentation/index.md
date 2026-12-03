@@ -25,16 +25,18 @@ assignment. Use **Refresh Available Locks** to reload the list, or choose
 
 ## History and keypad users
 
-In **Navigator → Locks & Sensors → Modify**, show the **Schlage Lock** tile for
-the physical lock. Open **Manage Lock → History** on that tile to see recent
-activity reported by Schlage. The generic Door Lock tile is for basic lock
-control. History depends on Schlage cloud access.
+In the Control4 app, press and hold the **Door Lock** tile you connected to the
+Schlage Lock's **Lock State** output. Choose **Manage Lock → History** to see
+recent activity reported by Schlage. History depends on Schlage cloud access.
 
 **Users** shows each code's name, enabled status, and current PIN when Schlage
 returns it. The driver fetches the PINs each time the list is requested. Anyone
 who can open that lock's **Users** screen can see its PINs. If the list is
-missing, check **User Codes Status** on the companion's **Properties** tab. Use
-Schlage Home to change codes or schedules.
+missing, check **User Codes Status** on the companion's **Properties** tab and
+run **Actions → Refresh State** before reopening **Manage Lock**. Navigator may
+show an **Add** button in this read-only view. Use Schlage Home to add, edit, or
+delete codes and to verify their actual access schedules. Navigator shows
+**Always** as its default schedule label in this view.
 
 ## Check status and troubleshoot
 

@@ -32,21 +32,27 @@ function Companion:suspend()
 end
 
 function Companion:refresh()
-  self:cancel_management()
+  local account = self.provider()
+  local same_account = account and account ~= 0 and account == self.account
   self.subscription, self.sequence = self.nonce(), 0
   self.state.online = false
+  self.account = account
+  self:cancel_management(same_account)
   self.on_state(self.state)
-  self.account = self.provider()
-  if self.account and self.account ~= 0 then
+  if account and account ~= 0 then
     self.send(self.subscription)
   end
 end
 
-function Companion:cancel_management()
-  for _, pending in pairs(self.management) do
-    pending.timer.cancel()
-  end
+function Companion:cancel_management(settle)
+  local requests = self.management
   self.management = {}
+  for _, pending in pairs(requests) do
+    pending.timer.cancel()
+    if settle and pending.kind ~= "users_probe" then
+      pending.callback(nil, "management_unavailable")
+    end
+  end
 end
 
 function Companion:read_management(kind, callback)

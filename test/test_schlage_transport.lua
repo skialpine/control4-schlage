@@ -5,8 +5,11 @@ local JSON = require("JSON")
 local config = require("schlage.config")
 local transport = Transport.new(config)
 local call, answer, failure
-urlDo = function(method, url, data, headers, callback, _, options)
-  call = { method = method, url = url, data = data, headers = headers, callback = callback, options = options }
+urlDo = function(method, url, data, headers, callback, context, options)
+  call = { method = method, url = url, data = data, headers = headers, options = options }
+  call.callback = function(network_error, code, response_headers, body)
+    callback(network_error, code, response_headers, body, context or {}, url)
+  end
   return {
     Cancel = function()
       call.cancelled = true

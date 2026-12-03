@@ -43,6 +43,7 @@ T.contains("failure is distinct from an empty history", notification().data, "Sc
 T.section("Users are read-only and IDs are scoped")
 local row = { id = "synthetic-cloud-id", name = "Guest <AM>", enabled = false, pin = "0042" }
 management:handle("REQUEST_USERS")
+T.eq("explicit read reports that the app requested the list", status, "Retrieving user codes")
 read().reply({ row })
 T.eq(
   "users capability is enabled after a successful list",
@@ -53,7 +54,14 @@ T.eq("uses the Users proxy notification", notification().command, "USERS")
 T.contains("first local user ID", notification().data, "<user_id>1</user_id>")
 T.contains("user name is XML escaped", notification().data, "<user_name>Guest &lt;AM&gt;</user_name>")
 T.contains("disabled state is shown", notification().data, "<is_active>false</is_active>")
-T.eq("successful read status", status, "Available (read only)")
+T.eq("explicit read reports only the number of returned user codes", status, "User codes returned (1, read only)")
+T.contains("uses the native default end time", notification().data, "<end_time>1439</end_time>")
+T.contains("supplies the standard schedule type", notification().data, "<schedule_type>daily</schedule_type>")
+T.contains(
+  "supplies the native scheduled days field",
+  notification().data,
+  "<scheduled_days>true,true,true,true,true,true,true</scheduled_days>"
+)
 T.excludes("cloud identifiers stay out of the Users XML", notification().data, row.id)
 T.contains("fresh PIN is shown with leading zeros", notification().data, "<passcode>0042</passcode>")
 management:handle("REQUEST_USERS")
@@ -68,6 +76,12 @@ T.contains("second lock does not reuse the first lock's ID", notification().data
 online = false
 management:users({ row }, false)
 T.eq("a late probe cannot advertise Users while offline", notification().data.VALUE, "0")
+T.eq("a late probe cannot report Users available while offline", status, "Unavailable")
+management:handle("REQUEST_USERS")
+read().reply({ row })
+T.contains("a completed cloud read still returns its rows if the lock went offline", notification().data, "<user>")
+T.eq("the explicit cloud read reports its result", status, "User codes returned (1, read only)")
+T.eq("a successful offline read leaves Users capability disabled", notes[#notes - 1].data.VALUE, "0")
 management:handle("REQUEST_USERS")
 read().reply(nil, "http_error")
 T.eq("restricted Users reply ends the app request", notification().data, "<lock_users></lock_users>")

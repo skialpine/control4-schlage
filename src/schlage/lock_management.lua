@@ -38,11 +38,13 @@ function LockManagement:users_available(available)
 end
 
 function LockManagement:users(rows, send)
-  self:users_available(rows ~= nil and self.online())
-  self.status(rows and "Available (read only)" or "Unavailable")
+  local available = rows ~= nil and self.online()
+  self:users_available(available)
   if not send then
+    self.status(available and "Available (read only)" or "Unavailable")
     return
   end
+  self.status(rows and string.format("User codes returned (%d, read only)", #rows) or "Unavailable")
   local list, current = {}, {}
   for _, row in ipairs(rows or {}) do
     local id = self.ids[row.id]
@@ -57,6 +59,12 @@ function LockManagement:users(rows, send)
         .. text("user_name", row.name)
         .. text("passcode", row.pin or "")
         .. text("is_active", row.enabled)
+        -- Match the standard lock proxy's Users XML defaults. Schedule controls are disabled.
+        .. "<is_restricted_schedule>false</is_restricted_schedule>"
+        .. "<start_time>0</start_time><end_time>1439</end_time><schedule_type>daily</schedule_type>"
+        .. "<start_day>1</start_day><start_month>1</start_month><start_year>0</start_year>"
+        .. "<end_day>31</end_day><end_month>12</end_month><end_year>9999</end_year>"
+        .. "<scheduled_days>true,true,true,true,true,true,true</scheduled_days>"
     )
   end
   if rows then
@@ -100,6 +108,7 @@ function LockManagement:handle(command)
       self:history(rows, err)
     end)
   elseif command == "REQUEST_USERS" then
+    self.status("Retrieving user codes")
     self.read("users", function(rows)
       self:users(rows, true)
     end)

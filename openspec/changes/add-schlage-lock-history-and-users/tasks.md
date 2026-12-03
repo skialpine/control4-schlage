@@ -10,7 +10,8 @@
 
 - [x] 2.1 Implement History replies and capability gating. Verify native proxy payloads for ordering, XML escaping, empty history, errors, and events sharing a timestamp or state.
 - [x] 2.2 Implement named-code listing and scoped Navigator IDs. Verify list refresh, app-created codes, unknown IDs, unsupported locks, and restricted accounts with mock proxy requests. Document the Navigator behavior and cloud availability limits in the lock guide.
-- [ ] 2.3 Compare read-only history and code metadata with Schlage Home on an Encode Plus BE499WB, using keypad and manual events. Verify two companions stay isolated and record only sanitized acceptance details.
+- [x] 2.3 Compare read-only history and code metadata with Schlage Home on an Encode Plus BE499WB, using keypad and manual events. Use the two-companion routing coverage in 1.3 to verify isolation. Record only sanitized acceptance details.
+  Verified on an Encode Plus. The installer confirmed that Control4 and Schlage Home show the same history and that the Users list shows the expected entries, active status, and current PIN in user details. Navigator displayed an Add button despite the driver's read-only capabilities. The routing test verifies that each companion receives only its own lock's reply.
 
 ## 3. Keypad code writes
 

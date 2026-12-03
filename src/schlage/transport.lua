@@ -25,7 +25,37 @@ local permanent = {
   UserNotConfirmedException = true,
 }
 
-function Transport:request(method, url, body, headers, callback)
+-- Management bodies can contain PINs. Use a cancellable transfer directly
+-- because urlDo retains raw responses in a shared, URL-keyed ETag cache.
+local function get_management(url, headers, callback, settings)
+  local chunks, bytes = {}, 0
+  local max_bytes = 1024 * 1024
+  local transfer = C4:url()
+  transfer:SetOptions(settings)
+  transfer:OnHeaders(function()
+    chunks, bytes = {}, 0
+    return false
+  end)
+  transfer:OnBodyChunk(function(_, _, chunk)
+    bytes = bytes + #chunk
+    if bytes > max_bytes then
+      return true
+    end
+    chunks[#chunks + 1] = chunk
+    return false
+  end)
+  transfer:OnDone(function(_, responses, error_code)
+    local response = responses and responses[#responses] or {}
+    local oversized = bytes > max_bytes
+    local body = not oversized and (tonumber(error_code) or 0) == 0 and table.concat(chunks) or nil
+    chunks = {}
+    callback((tonumber(error_code) or 0) ~= 0, response.code, response.headers or {}, body, oversized)
+  end)
+  transfer:Get(url, headers)
+  return transfer
+end
+
+function Transport:request(method, url, body, headers, callback, management)
   Transport.quiet()
   local finished, transfer = false, nil
   local function done(data, err)
@@ -41,15 +71,19 @@ function Transport:request(method, url, body, headers, callback)
   local ok = pcall(function()
     -- Encode here: shared urlDo otherwise overwrites Cognito's content type.
     local encoded = body and JSON:encode(body) or nil
-    transfer = urlDo(method, url, encoded, headers, function(network_error, code, response_headers, data)
+    local function response(network_error, code, response_headers, data, oversized)
       Transport.quiet()
       if finished then
         return
       end
       code = tonumber(code) or 0
+      if oversized then
+        return done(nil, { category = "malformed_response", code = code })
+      end
       local parsed = data
       if type(data) == "string" then
-        local decoded, value = pcall(JSON.decode, JSON, data)
+        -- Preserve null array positions so validation rejects a malformed list.
+        local decoded, value = pcall(JSON.decode, JSON, data, nil, management and { null = false } or nil)
         parsed = decoded and value or nil
       end
       local kind = type(parsed) == "table" and parsed.__type
@@ -81,7 +115,18 @@ function Transport:request(method, url, body, headers, callback)
       else
         done(parsed)
       end
-    end, nil, { timeout = self.config.timeout, connect_timeout = 5, ssl_verify_host = true, cookies_enable = false })
+    end
+    local settings =
+      { timeout = self.config.timeout, connect_timeout = 5, ssl_verify_host = true, cookies_enable = false }
+    if management then
+      headers["Cache-Control"] = "no-cache, no-store"
+      settings.fail_on_error = false
+      transfer = get_management(url, headers, response, settings)
+    else
+      transfer = urlDo(method, url, encoded, headers, function(network_error, code, response_headers, data)
+        response(network_error, code, response_headers, data)
+      end, nil, settings)
+    end
   end)
   if not ok then
     done(nil, { category = "transport_error" })
@@ -134,7 +179,7 @@ function Transport:management(token, id, kind, callback)
   return self:request("GET", self.config.api_url .. "/devices/" .. segment(id) .. suffix, nil, {
     Authorization = "Bearer " .. token,
     ["X-Api-Key"] = self.config.api_key,
-  }, callback)
+  }, callback, true)
 end
 
 function Transport:write(token, id, locked, callback)

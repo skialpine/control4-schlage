@@ -12,14 +12,41 @@ function account:ensure(callback, force)
   end
   callback({ access_token = "synthetic-token-" .. refreshes })
 end
-urlDo = function(method, url, body, headers, callback)
-  local request = { method = method, url = url, body = body, headers = headers, reply = callback }
-  requests[#requests + 1] = request
-  return {
-    Cancel = function()
-      request.cancelled = true
-    end,
-  }
+urlDo = function()
+  error("Management requests must bypass the shared ETag cache")
+end
+function C4:url()
+  local transfer = {}
+  function transfer:SetOptions(options)
+    self.options = options
+  end
+  function transfer:OnHeaders(callback)
+    self.on_headers = callback
+  end
+  function transfer:OnBodyChunk(callback)
+    self.on_chunk = callback
+  end
+  function transfer:OnDone(callback)
+    self.on_done = callback
+  end
+  function transfer:Get(url, headers)
+    self.method, self.url, self.headers = "GET", url, headers
+    requests[#requests + 1] = self
+  end
+  function transfer:Cancel()
+    self.cancelled = true
+  end
+  function transfer.reply(network_error, code, headers, body)
+    local response = { code = code, headers = headers }
+    transfer.on_headers(transfer, response)
+    local stopped
+    if body ~= nil then
+      local chunk = type(body) == "string" and body or JSON:encode(body)
+      stopped = transfer.on_chunk(transfer, response, chunk)
+    end
+    transfer.on_done(transfer, { response }, (network_error or stopped) and 1 or 0)
+  end
+  return transfer
 end
 local client = Client.new(account, transport)
 local rows, err
@@ -54,12 +81,24 @@ T.eq(
 request().reply(nil, 200, {}, "[]")
 T.eq("valid empty users list", rows, {})
 T.eq("empty response succeeds", err, nil)
-for _, body in ipairs({ "{}", "[false]", "[" .. string.rep("{},", 250) .. "{}]" }) do
+for _, body in ipairs({ "{}", "[false]", "[null]", "[{},null]", "[" .. string.rep("{},", 250) .. "{}]" }) do
   client:read_management("second", "users", receive)
   request().reply(nil, 200, {}, body)
   T.eq("invalid or oversized list never becomes empty success", err.category, "malformed_response")
   T.eq("invalid reply produces no rows", rows, nil)
 end
+
+client:read_management("second", "users", receive)
+T.eq("requests fresh bytes with no HTTP cache", request().headers["Cache-Control"], "no-cache, no-store")
+request().reply(nil, 200, { ETag = "synthetic-tag" }, "[]")
+client:read_management("second", "users", receive)
+T.eq("no cache validator is sent for the previous response", request().headers["If-None-Match"], nil)
+request().reply(nil, 304, { ETag = "synthetic-tag" })
+T.eq("an unsolicited 304 fails without replaying the previous body", err.code, 304)
+T.eq("no cached rows are returned", rows, nil)
+client:read_management("second", "users", receive)
+request().reply(nil, 200, {}, string.rep(" ", 1024 * 1024 + 1))
+T.eq("the transfer refuses oversized bodies", err.category, "malformed_response")
 
 T.section("Permission errors, renewal, and shared Retry-After")
 client:read_management("second", "users", receive)
@@ -160,10 +199,14 @@ request().reply(
   200,
   {},
   '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":42,"accessCodeLength":6},'
-    .. '{"accesscodeId":"unavailable","friendlyName":"Unavailable","accessCode":"invalid-pin"}]'
+    .. '{"accesscodeId":"unavailable","friendlyName":"Unavailable","accessCode":"invalid-pin"},'
+    .. '{"accesscodeId":"no-width","friendlyName":"No width","accessCode":42},'
+    .. '{"accesscodeId":"conflict","friendlyName":"Conflict","accessCode":"0042","accessCodeLength":6}]'
 )
 T.eq("numeric PIN uses the reported width", rows[1].pin, "000042")
 T.eq("malformed PIN is omitted", rows[2].pin, nil)
+T.eq("numeric PIN without width is omitted", rows[3].pin, nil)
+T.eq("text PIN with inconsistent width is omitted", rows[4].pin, nil)
 local first_users = request()
 client:lock_users("second", true, receive)
 T.neq("each Users request reaches Schlage", request(), first_users)
