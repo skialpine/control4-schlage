@@ -22,4 +22,5 @@
 
 ## 4. Integration verification
 
-- [ ] 4.1 Run `make check`, `make test`, and `make build`. Inspect both packages and verify upgrade behavior, existing lock controls, and binding retention on the supported Navigator/controller combination.
+- [x] 4.1 Run `make check`, `make test`, and `make build`. Inspect both packages and verify upgrade behavior, existing lock controls, and binding retention on the supported Navigator/controller combination.
+  The build, tests, and package checks passed. An in-place update retained the account session, lock assignments, and Door Lock bindings. The installer confirmed that lock and unlock still work from the Control4 app and that keypad access still works.
