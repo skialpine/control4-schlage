@@ -149,4 +149,39 @@ b:destroy()
 destroyed.callback(session())
 T.eq("destroyed callback cannot revive session", b.session, nil)
 T.eq("destroyed credentials released", next(b.credentials), nil)
+T.section("A credential that cannot be saved cannot be used for sign-in")
+local failing = options()
+local fail_session_delete = false
+failing.store = {
+  get = store.get,
+  set = function(self, key, value, encrypted)
+    if value.password then
+      error("synthetic persistence failure")
+    end
+    store.set(self, key, value, encrypted)
+  end,
+  delete = function(self, key)
+    if fail_session_delete and key == "SchlageSession" then
+      error("synthetic session cleanup failure")
+    end
+    store.delete(self, key)
+  end,
+}
+local unconfigured = Account.new(failing)
+unconfigured:sign_out()
+unconfigured:enter("username", "failure@example.invalid")
+local saved = pcall(unconfigured.enter, unconfigured, "password", "unsaved-synthetic")
+T.falsy("storage failure is reported", saved)
+T.falsy("unsaved password does not make credentials complete", unconfigured:has_credentials())
+local before_failure = #pending
+unconfigured:sign_in()
+T.eq("Cognito never receives the unsaved password", #pending, before_failure)
+fail_session_delete = true
+saved = pcall(unconfigured.enter, unconfigured, "username", "replacement@example.invalid")
+T.falsy("session cleanup failure stops the edit", saved)
+T.eq(
+  "persisted email matches the active email after cleanup fails",
+  durable.SchlageCredentials.username,
+  unconfigured.credentials.username
+)
 T.finish()

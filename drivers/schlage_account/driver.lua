@@ -44,7 +44,9 @@ function UIR.SCHLAGE_SETUP(raw)
     SetupPage.send("SCHLAGE_SETUP_RESULT", result)
   end
   if params.action == "list" then
-    reply(setup:state())
+    local state = setup:state()
+    state.sign_in_status = redact.category(Properties["Driver Status"])
+    reply(state)
   elseif params.action == "preview" then
     reply(setup:preview(params.choices))
   elseif params.action == "apply" then
@@ -296,6 +298,33 @@ function OnDriverInit()
   bindings:restoreBindings()
 end
 
+local function save_credential(property, field)
+  local value = Properties[property]
+  if not account or type(value) ~= "string" or value == "" then
+    return false
+  end
+  local ok, changed = pcall(account.enter, account, field, value)
+  C4:UpdateProperty(property, "")
+  if not ok then
+    status("storage_error")
+    return nil
+  end
+  return changed
+end
+
+local function save_pending_credentials()
+  local email_changed = save_credential("Schlage Email", "username")
+  if email_changed == nil then
+    C4:UpdateProperty("Schlage Password", "")
+    return nil
+  end
+  local password_changed = save_credential("Schlage Password", "password")
+  if password_changed == nil then
+    return nil
+  end
+  return email_changed or password_changed
+end
+
 function OnDriverLateInit()
   presentation_ready = true
   C4:UpdateProperty("Driver Status", "initializing")
@@ -542,9 +571,12 @@ function OnDriverLateInit()
   C4:UpdateProperty("Driver Version", C4:GetDriverConfigInfo("version"))
   -- Plaintext Composer values left by an interrupted entry are moved into
   -- protected persistence before being cleared, without generic handler logging.
-  OnPropertyChanged("Schlage Email")
-  OnPropertyChanged("Schlage Password")
-  account:start()
+  local credentials_changed = save_pending_credentials()
+  if credentials_changed and account:has_credentials() then
+    ExecuteCommand("Sign_In")
+  elseif credentials_changed ~= nil then
+    account:start()
+  end
   local coordinator = Updates.coordinator()
   if not coordinator or coordinator == C4:GetDeviceID() then
     InstallDrivers({ { name = "schlage_lock.c4z" } }):next(nil, function()
@@ -582,18 +614,8 @@ function OnPropertyChanged(property)
     return
   end
   local field = property == "Schlage Email" and "username" or property == "Schlage Password" and "password"
-  if not field or not account then
-    return
-  end
-  local value = Properties[property]
-  if type(value) ~= "string" or value == "" then
-    return
-  end
-  local ok = pcall(account.enter, account, field, value)
-  value = nil
-  C4:UpdateProperty(property, "")
-  if not ok then
-    status("storage_error")
+  if field and save_credential(property, field) and account:has_credentials() then
+    ExecuteCommand("Sign_In")
   end
 end
 
@@ -652,7 +674,9 @@ function ExecuteCommand(command, params)
   end
   local ok = pcall(function()
     if command == "Sign_In" then
-      account:sign_in()
+      if save_pending_credentials() ~= nil then
+        account:sign_in()
+      end
     elseif command == "Sign_Out" then
       account:sign_out()
     elseif command == "Discover_Locks" then

@@ -4,7 +4,7 @@ local M = {}
 local categories = {}
 for word in
   (
-    "signed_in signed_out signing_in renewing retry_wait sign_in_required credentials_required "
+    "signed_in signed_out signing_in renewing retry_wait sign_in_required ready_to_sign_in credentials_required "
     .. "crypto_unavailable crypto_budget_exceeded invalid_challenge unsupported_challenge malformed_response "
     .. "transport_error transient_error unauthorized rate_limited http_error cancelled backoff storage_error "
     .. "discovery_ok initializing unknown_error"
