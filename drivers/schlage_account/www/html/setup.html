@@ -47,9 +47,10 @@
 (function () {
   var byId = function (id) { return document.getElementById(id); };
   var choices = Object.create(null);
+  var observedProperties = Object.create(null);
   var requestPrefix = Math.random().toString(36).slice(2);
   var nextRequest = 0;
-  var pending, review, state, applying = false;
+  var pending, review, state, applying = false, refreshNeeded = false, connected = false;
 
   function message(text) {
     byId("status").textContent = text;
@@ -100,6 +101,7 @@
     clearTimeout(pending.timer);
     pending = null;
     callback(result);
+    if (refreshNeeded) refreshWhenIdle();
     rendering();
   }
 
@@ -140,8 +142,33 @@
     choices = kept;
   }
 
+  function signInMessage(status) {
+    if (status === "signing_in" || status === "renewing" || status === "retry_wait") {
+      return "Schlage sign-in is in progress.";
+    }
+    if (status === "signed_in") {
+      return "Signed in. Waiting for lock discovery.";
+    }
+    if (status === "storage_error") {
+      return "The driver could not save the credentials. Re-enter your Schlage email and password on the Properties tab.";
+    }
+    if (status === "credentials_required" || status === "signed_out") {
+      return "Enter your Schlage email and password on the Properties tab. Sign-in starts when both are saved.";
+    }
+    return "To sign in with saved credentials, select Sign In on the Actions tab.";
+  }
+
+  function refreshWhenIdle() {
+    if (pending || review || applying) {
+      refreshNeeded = true;
+      return;
+    }
+    refresh();
+  }
+
   function refresh() {
     if (pending) return;
+    refreshNeeded = false;
     review = null;
     message("Loading discovered locks…");
     request("list", {}, function (result) {
@@ -153,8 +180,7 @@
       state = result;
       draw(state);
       message(state.busy ? "Setup is already in progress." :
-        !state.ready ? "For first-time setup, enter your Schlage email and password on the Properties tab, " +
-          "then select Sign In on the Actions tab. Once discovery finishes, click Refresh list." :
+        !state.ready ? signInMessage(state.sign_in_status) :
         !state.locks.length ? "No supported locks were discovered." :
         !state.rooms.length ? "Add a room to the project before setting up locks." :
         state.locks.every(function (lock) { return lock.assigned; }) ? "All discovered locks are already set up." : "");
@@ -183,6 +209,7 @@
   byId("back").addEventListener("click", function () {
     review = null;
     message("");
+    if (refreshNeeded) refreshWhenIdle();
     rendering();
   });
 
@@ -208,7 +235,19 @@
     Kit.deliver("SCHLAGE_SETUP_RESULT", { request: params.request, ready: true,
       locks: [], rooms: [], error: "Connect to an account in Composer to set up locks." });
   });
-  Kit.connectDriver({ handlers: { SCHLAGE_SETUP_RESULT: receive }, onConnect: function () { refresh(); } });
+  Kit.connectDriver({
+    handlers: { SCHLAGE_SETUP_RESULT: receive },
+    onConnect: function () {
+      connected = true;
+      refreshWhenIdle();
+    },
+    onProperty: function (name, value) {
+      if (connected && (name === "Driver Status" || name === "Discovered Locks") && observedProperties[name] !== value) {
+        observedProperties[name] = value;
+        refreshWhenIdle();
+      }
+    },
+  });
 }());
 </script>
 </body>

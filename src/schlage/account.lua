@@ -47,6 +47,13 @@ function Account.new(options)
   return self
 end
 
+function Account:has_credentials()
+  return type(self.credentials.username) == "string"
+    and self.credentials.username ~= ""
+    and type(self.credentials.password) == "string"
+    and self.credentials.password ~= ""
+end
+
 function Account:credential_status()
   local username, password = self.credentials.username, self.credentials.password
   local has_username = type(username) == "string" and username ~= ""
@@ -102,18 +109,21 @@ function Account:enter(field, value)
     or (field ~= "username" and field ~= "password")
     or type(value) ~= "string"
     or value == ""
+    or value == self.credentials[field]
   then
-    return
+    return false
   end
+  local credentials = { username = self.credentials.username, password = self.credentials.password }
+  if field == "username" and credentials.username then
+    credentials.password = nil
+  end
+  credentials[field] = value
   self:_invalidate()
   self.store:delete(SESSION)
-  if field == "username" and value ~= self.credentials.username then
-    self.credentials = { username = value }
-  else
-    self.credentials[field] = value
-  end
-  self.store:set(CREDENTIALS, self.credentials, true)
-  self:_status("sign_in_required")
+  self.store:set(CREDENTIALS, credentials, true)
+  self.credentials = credentials
+  self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
+  return true
 end
 
 function Account:_later(seconds, callback)
@@ -200,7 +210,7 @@ function Account:start()
     -- Always renew after a controller/driver restart instead of trusting a cached access token.
     self:_begin("refresh")
   else
-    self:_status("sign_in_required")
+    self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
   end
 end
 
@@ -218,12 +228,7 @@ function Account:sign_in(callback)
     callback(nil, { category = "backoff" })
     return
   end
-  if
-    type(self.credentials.username) ~= "string"
-    or self.credentials.username == ""
-    or type(self.credentials.password) ~= "string"
-    or self.credentials.password == ""
-  then
+  if not self:has_credentials() then
     self:_status("credentials_required")
     callback(nil, { category = "credentials_required" })
     return

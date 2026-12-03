@@ -14,12 +14,13 @@ Control4 OS 3.4.1 or later.
 1. In Composer, use **Driver → Add or Update Driver** to import
    `schlage_account.c4z`. Add **Schlage Account** to the project.
 1. In **Properties**, enter the **Schlage Email** and **Schlage Password** you
-   use with the Schlage Home app. The entry fields clear after saving.
-   **Credentials** shows whether the driver has saved both values.
-1. Run **Actions → Sign In**. Wait for **Driver Status** to show `signed_in` and
-   check the **Discovered Locks** count. If a lock is missing, confirm it
-   appears in the Schlage Home app for the same account, then run **Discover
-   Locks**.
+   use with the Schlage Home app. The entry fields clear after saving. Sign-in
+   starts when both values are saved. When changing accounts, enter the new
+   email before its password.
+1. Wait for **Driver Status** to show `signed_in` and check the **Discovered
+   Locks** count. To sign in again with saved credentials, use **Actions → Sign
+   In**. If a lock is missing, confirm it appears in the Schlage Home app for
+   the same account, then run **Discover Locks**.
 
 ## Add locks to the project
 

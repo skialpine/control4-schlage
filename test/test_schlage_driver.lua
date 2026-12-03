@@ -121,6 +121,7 @@ local ok, err, output = T.capture(function()
   T.eq("no saved credentials initially", properties["Credentials"], "Not configured")
   enter("Schlage Email", tokens[1])
   T.eq("email entry acknowledged", properties["Credentials"], "Email saved; enter password")
+  T.eq("a partial credential does not start sign-in", #requests, 0)
   enter("Schlage Password", tokens[2])
   T.eq("saved indicator uses masked account", properties["Credentials"], "Saved for S***@example.invalid")
   T.excludes("indicator omits full email", properties["Credentials"], tokens[1])
@@ -131,8 +132,11 @@ local ok, err, output = T.capture(function()
     C4:PersistGetValue("SchlageCredentials", false),
     tokens[2]
   )
+  T.eq("saving both credentials starts sign-in", properties["Driver Status"], "signing_in")
+  T.eq("one automatic sign-in request", #requests, 1)
+  enter("Schlage Password", tokens[2])
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
-  T.eq("one sign-in request", #requests, 1)
+  T.eq("a repeated property callback and manual action share the sign-in", #requests, 1)
   requests[1].callback(
     nil,
     200,
@@ -212,6 +216,7 @@ local ok, err, output = T.capture(function()
     return name == LOCK_PACKAGE and { [201] = "Existing lock" } or getDevices(self, name)
   end
   install = F.captureTcpClient()
+  ShimPersistLand()
   OnDriverLateInit("DIT_UPDATING")
   install.restore()
   C4.GetDevicesByC4iName = getDevices
@@ -414,6 +419,44 @@ local ok, err, output = T.capture(function()
   T.eq("sign-out clears previous account renewal result", properties["Last Session Renewal"], "Not yet observed")
   T.eq("sign-out deletes stored token", C4:PersistGetValue("SchlageSession", true), nil)
   T.eq("sign-out deletes stored credentials", C4:PersistGetValue("SchlageCredentials", true), nil)
+  local before_reverse_entry = #requests
+  enter("Schlage Password", tokens[2])
+  T.eq("password-first entry waits for the email", #requests, before_reverse_entry)
+  T.eq("password-first entry acknowledges the missing email", properties["Credentials"], "Password saved; enter email")
+  enter("Schlage Email", tokens[1])
+  T.eq("entering the email second starts sign-in", #requests, before_reverse_entry + 1)
+  T.eq("reverse entry is acknowledged", properties["Driver Status"], "signing_in")
+  ExecuteCommand("LUA_ACTION", { ACTION = "Sign_Out" })
+
+  local before_failed_save = #requests
+  enter("Schlage Email", tokens[1])
+  local native_persist_set = C4.PersistSetValue
+  function C4:PersistSetValue(key, value, encrypted)
+    if key == "SchlageCredentials" then
+      error("synthetic controller write failure")
+    end
+    return native_persist_set(self, key, value, encrypted)
+  end
+  enter("Schlage Password", tokens[2])
+  C4.PersistSetValue = native_persist_set
+  T.eq("failed credential write is reported", properties["Driver Status"], "storage_error")
+  T.eq("failed credential entry is cleared", properties["Schlage Password"], "")
+  T.eq("failed write does not start sign-in", #requests, before_failed_save)
+  ShimPersistLand()
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("reinit reads the saved email only", properties["Credentials"], "Email saved; enter password")
+  ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
+  T.eq("reinit cannot sign in with an unsaved password", #requests, before_failed_save)
+
+  local before_pending_entry = #requests
+  Properties["Schlage Email"] = tokens[1]
+  Properties["Schlage Password"] = tokens[2]
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("credential entry recovered at startup signs in", #requests, before_pending_entry + 1)
+  T.eq("recovered sign-in remains visible", properties["Driver Status"], "signing_in")
+  T.eq("recovered password clears before sign-in", properties["Schlage Password"], "")
   OnDriverDestroyed()
 end)
 T.truthy("driver lifecycle runs", ok, err)
