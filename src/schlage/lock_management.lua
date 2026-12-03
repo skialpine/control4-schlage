@@ -67,6 +67,26 @@ function LockManagement:user_id(code_id, revision)
   return id
 end
 
+-- Navigator expects a complete schedule shape in both lists and change replies.
+local schedule_defaults = {
+  { "IS_RESTRICTED_SCHEDULE", "false" },
+  { "START_TIME", "0" },
+  { "END_TIME", "1439" },
+  { "SCHEDULE_TYPE", "daily" },
+  { "START_DAY", "1" },
+  { "START_MONTH", "1" },
+  { "START_YEAR", "0" },
+  { "END_DAY", "31" },
+  { "END_MONTH", "12" },
+  { "END_YEAR", "9999" },
+  { "SCHEDULED_DAYS", "true,true,true,true,true,true,true" },
+}
+local schedule_xml = {}
+for index, field in ipairs(schedule_defaults) do
+  schedule_xml[index] = text(field[1]:lower(), field[2])
+end
+schedule_xml = table.concat(schedule_xml)
+
 function LockManagement:users(rows, send)
   local available = rows ~= nil and self.online()
   self:users_available(available)
@@ -87,12 +107,7 @@ function LockManagement:users(rows, send)
         .. text("user_name", row.name)
         .. text("passcode", row.pin or "")
         .. text("is_active", row.enabled)
-        -- Match the standard lock proxy's Users XML defaults. Schedule controls are disabled.
-        .. "<is_restricted_schedule>false</is_restricted_schedule>"
-        .. "<start_time>0</start_time><end_time>1439</end_time><schedule_type>daily</schedule_type>"
-        .. "<start_day>1</start_day><start_month>1</start_month><start_year>0</start_year>"
-        .. "<end_day>31</end_day><end_month>12</end_month><end_year>9999</end_year>"
-        .. "<scheduled_days>true,true,true,true,true,true,true</scheduled_days>"
+        .. schedule_xml
     )
   end
   if rows then
@@ -144,11 +159,12 @@ local reasons = {
   keypad_not_found = "That user is no longer on this lock. Reopen Users to refresh the list",
   keypad_unconfirmed = "Schlage has not confirmed the change. Check Schlage Home before trying again",
   duplicate_pin = "Another user on this lock already has that PIN",
-  invalid_pin = "Enter a PIN with the digit count configured for this lock",
+  invalid_pin = "Enter 4 to 8 digits, using the configured PIN length if your lock requires one",
   invalid_name = "Enter a name for this keypad user",
   settings_unavailable = "Schlage did not return the existing schedule or notification settings",
   codes_unavailable = "Schlage did not return enough PIN information to check for duplicates",
   rate_limited = "Schlage is temporarily limiting requests",
+  update_in_progress = "Wait for the driver update to finish before changing keypad codes",
 }
 
 function LockManagement:refuse(reason)
@@ -208,23 +224,16 @@ function LockManagement:change(action, params)
     end
     local id = self:user_id(row.id, row.revision)
     self.ids[row.id], self.revisions[row.id] = id, row.revision
-    self.notify(replies[action], {
+    local fields = {
       USER_ID = tostring(slot or id),
       USER_NAME = row.name,
       PASSCODE = row.pin or "",
       IS_ACTIVE = tostring(row.enabled),
-      IS_RESTRICTED_SCHEDULE = "false",
-      START_TIME = "0",
-      END_TIME = "1439",
-      SCHEDULE_TYPE = "daily",
-      START_DAY = "1",
-      START_MONTH = "1",
-      START_YEAR = "0",
-      END_DAY = "31",
-      END_MONTH = "12",
-      END_YEAR = "9999",
-      SCHEDULED_DAYS = "true,true,true,true,true,true,true",
-    })
+    }
+    for _, field in ipairs(schedule_defaults) do
+      fields[field[1]] = field[2]
+    end
+    self.notify(replies[action], fields)
     self:handle("REQUEST_USERS")
   end, { action = action, id = code_id, name = name, pin = pin, enabled = enabled, revision = self.revisions[code_id] })
 end

@@ -21,19 +21,29 @@ function transport:keypad(_, id, operation, body, callback)
     end,
   }
 end
-local allowed, limited = true, 0
-local keypad = Keypad.new(account, transport, function(seconds, callback)
-  local timer = C4:SetTimer(seconds * 1000, callback)
-  return {
-    cancel = function()
-      timer:Cancel()
-    end,
-  }
-end, function()
-  return allowed
-end, function()
-  limited = limited + 1
-end)
+local allowed, limited, connected = true, 0, true
+local keypad = Keypad.new(
+  account,
+  transport,
+  function(seconds, callback)
+    local timer = C4:SetTimer(seconds * 1000, callback)
+    return {
+      cancel = function()
+        timer:Cancel()
+      end,
+    }
+  end,
+  function()
+    return allowed
+  end,
+  function()
+    limited = limited + 1
+  end,
+  nil,
+  function()
+    return C4:GetTime() / 1000
+  end
+)
 keypad.revision_key = string.rep("k", 32)
 local first = { id = "first", code_length = 4, device_type = "be499wifi" }
 local second = { id = "second", code_length = 4, device_type = "be499wifi" }
@@ -45,8 +55,8 @@ local function change(device, action, id, name, pin, enabled, listed)
     pin = pin or "",
     enabled = enabled,
     revision = listed and keypad:revision(device.id, listed),
-  }, function()
-    return true
+  }, function(require_online)
+    return not require_online or connected
   end, function(rows, err)
     results[#results + 1] = { rows = rows, error = err and err.category }
   end)
@@ -155,6 +165,7 @@ for key, value in pairs(write.body) do
   end
 end
 last("users").reply(array(cloud_edit))
+last("notifications").reply(array(paired("record", "Old")))
 local notification = last("rename_notification")
 T.eq("rename updates only the paired notification and preserves its active preference", {
   notification.body.notificationId,
@@ -208,12 +219,47 @@ T.eq(
   "settings_unavailable"
 )
 
+T.section("A concurrent notification edit is never overwritten")
+change(first, "edit", "record", "Later", "", nil, edited)
+prepare(paired("record", "New"))
+last("users").reply(array(edited))
+write = last("updateaccesscode")
+write.reply({})
+last("users").reply(array(write.body))
+local latest_notification = paired("record", "New")
+latest_notification.active = false
+local notification_read = last("notifications")
+notification_read.reply(array(latest_notification))
+T.eq("the driver leaves the concurrently edited preference alone", requests[#requests], notification_read)
+T.eq("a rename with changed notification settings is unconfirmed", result().error, "keypad_unconfirmed")
+clock.run(65000)
+change(first, "edit", "record", "Synced", "", nil, edited)
+prepare(paired("record", "New"))
+last("users").reply(array(edited))
+write = last("updateaccesscode")
+write.reply({})
+last("users").reply(array(write.body))
+local synced = last("notifications")
+synced.reply(array(paired("record", "Synced")))
+T.eq("already synced notification is not rewritten", requests[#requests], synced)
+T.eq("already synced notification confirms the rename", result().rows[1].name, "Synced")
+
+T.section("Offline before dispatch is an unavailable operation")
+change(first, "add", nil, "Guest", "0082", true)
+local pending_preflight = last("users")
+connected = false
+pending_preflight.reply(array())
+T.eq("the request reports that no change could start", result().error, "management_unavailable")
+T.eq("a blocked write starts no readback", requests[#requests], pending_preflight)
+connected = true
+
 T.section("Delete and ambiguous acknowledgements require authoritative readback")
 change(first, "delete", "record", nil, nil, nil, edited)
 prepare(paired("record", "New"))
 last("users").reply(array(edited))
 last("deleteaccesscode").reply(nil, { category = "transport_error" })
 last("users").reply(array())
+last("notifications").reply(array(paired("record", "New")))
 last("delete_notification").reply({})
 last("notifications").reply(array())
 T.eq("presence is disproved before deletion is confirmed", result().rows, {})
@@ -234,7 +280,9 @@ for _, request in ipairs(requests) do
   end
 end
 T.eq("ambiguous writes are never replayed", writes, 1)
+T.truthy("uncertain writes keep the updater guard active", keypad:busy())
 clock.run(65000)
+T.falsy("the updater can run after the uncertainty deadline", keypad:busy())
 
 change(first, "add", nil, "Later", "0071", true)
 last("users").reply(array())

@@ -188,6 +188,56 @@ function F.dofileBuild(path, build)
   return assert(load(table.concat(lines, "\n"), "@" .. path))()
 end
 
+-- Capture controller URL transfers and deliver fixture replies without a network.
+function F.captureHttpTransfers()
+  local original, requests = C4.url, {}
+  function C4:url()
+    local transfer = {}
+    function transfer:SetOptions(options)
+      self.options = options
+    end
+    function transfer:OnHeaders(callback)
+      self.on_headers = callback
+    end
+    function transfer:OnBodyChunk(callback)
+      self.on_chunk = callback
+    end
+    function transfer:OnDone(callback)
+      self.on_done = callback
+    end
+    function transfer:Cancel()
+      self.cancelled = true
+    end
+    local function record(method)
+      return function(self, url, body, headers)
+        if method == "GET" or method == "DELETE" then
+          headers, body = body, nil
+        end
+        self.method, self.url, self.body, self.headers = method, url, body, headers
+        requests[#requests + 1] = self
+      end
+    end
+    transfer.Get, transfer.Post, transfer.Put, transfer.Delete =
+      record("GET"), record("POST"), record("PUT"), record("DELETE")
+    function transfer.reply(network_error, code, headers, body)
+      local response = { code = code, headers = headers or {} }
+      local stopped = transfer.on_headers(transfer, response)
+      if not stopped and body ~= nil then
+        local chunk = type(body) == "string" and body or require("JSON"):encode(body)
+        stopped = transfer.on_chunk(transfer, response, chunk)
+      end
+      transfer.on_done(transfer, { response }, (network_error or stopped) and 1 or 0)
+    end
+    return transfer
+  end
+  return {
+    requests = requests,
+    restore = function()
+      C4.url = original
+    end,
+  }
+end
+
 --- Run C4:SetTimer and C4:GetTime on a virtual clock, so a test plays minutes of timers
 --- instantly and in a fixed order. Timers due together fire in the order they were set,
 --- and a repeating one is set again before its callback runs. The clock starts at

@@ -191,9 +191,12 @@ function Transport:management(token, id, kind, callback)
 end
 
 function Transport:keypad(token, id, operation, data, callback)
+  if operation == "users" then
+    return self:management(token, id, "users", callback)
+  end
   local device_path = "/devices/" .. segment(id)
   local notification_path = "/notifications?deviceId=" .. segment(id)
-  local method, path = "GET", device_path .. "/storage/accesscode"
+  local method, path = "GET", nil
   if operation == "identity" then
     path = "/users/@me"
   elseif operation == "notifications" then
@@ -202,7 +205,7 @@ function Transport:keypad(token, id, operation, data, callback)
     method, path = "PUT", notification_path
   elseif operation == "delete_notification" then
     method, path, data = "DELETE", "/notifications/" .. segment(data.notificationId), nil
-  elseif operation ~= "users" then
+  else
     assert(operation == "addaccesscode" or operation == "updateaccesscode" or operation == "deleteaccesscode")
     method, path, data = "POST", device_path .. "/commands", { name = operation, data = data }
   end

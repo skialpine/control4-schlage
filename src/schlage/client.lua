@@ -4,7 +4,7 @@ local Management = require("schlage.management")
 local Client = {}
 Client.__index = Client
 
-function Client.new(account, transport, now)
+function Client.new(account, transport, now, schedule)
   return setmetatable({
     account = account,
     transport = transport,
@@ -17,6 +17,7 @@ function Client.new(account, transport, now)
     observed_epoch = {},
     read_sequence = 0,
     now = now or os.time,
+    schedule = schedule,
   }, Client)
 end
 
@@ -263,7 +264,8 @@ function Client:read_management(id, kind, callback)
         if failure then
           if failure.category == "unauthorized" and not refreshed then
             refreshed = true
-            return authenticate(true)
+            local latest = self.account.session
+            return authenticate(not latest or latest.access_token == session.access_token)
           end
           if failure.category == "rate_limited" and self.on_management_rate_limit then
             self.on_management_rate_limit(failure)
@@ -311,36 +313,48 @@ function Client:lock_users(id, show_pins, callback, revision)
 end
 
 function Client:lock_history(id, callback)
-  local cancelled = false
-  local history_read, users_read
+  local settled = false
+  local history_read, users_read, attribution_timer
+  local deadline = self.now() + 40
   local function report(rows, err)
-    if not cancelled then
-      callback(rows, err)
+    if settled then
+      return
     end
+    settled = true
+    if attribution_timer then
+      attribution_timer.cancel()
+    end
+    callback(rows, err)
   end
   history_read = self:read_management(id, "history", function(records, err)
     if not records then
       return report(nil, err)
     end
-    -- Resolve keypad names from the same lock. Preserve activity if the user
-    -- list is restricted, using the known event source as a fallback.
-    for _, record in ipairs(records) do
-      local message = record.message
-      if type(message) == "table" and (message.eventCode == 1 or message.eventCode == 2 or message.eventCode == 64) then
-        users_read = self:lock_users(id, false, function(users, failure)
-          if failure and failure.category == "cancelled" then
-            return report(nil, failure)
-          end
-          report(Management.history(records, users))
-        end)
-        return
-      end
+    local remaining = math.min(10, deadline - self.now())
+    if remaining < 1 or not Management.needs_attribution(records) then
+      return report(Management.history(records))
     end
-    report(Management.history(records))
+    if self.schedule then
+      attribution_timer = self.schedule(remaining, function()
+        report(Management.history(records))
+        if users_read then
+          users_read.cancel()
+        end
+      end)
+    end
+    users_read = self:lock_users(id, false, function(users, failure)
+      if failure and failure.category == "cancelled" then
+        return report(nil, failure)
+      end
+      report(Management.history(records, users))
+    end)
   end)
   return {
     cancel = function()
-      cancelled = true
+      settled = true
+      if attribution_timer then
+        attribution_timer.cancel()
+      end
       history_read.cancel()
       if users_read then
         users_read.cancel()

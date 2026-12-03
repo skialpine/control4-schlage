@@ -50,6 +50,10 @@ lock. More than one lock can be assigned to the same room.
    Navigator display agree. Also check that a change made in Schlage Home
    appears in Navigator.
 
+Press and hold that Door Lock tile in the Control4 app and choose **Manage
+Lock** to see activity or manage keypad users. The Schlage Lock driver's
+**Documentation** tab explains which changes are supported.
+
 ## Set up low-battery alerts
 
 On **Schlage Account → Properties**, set **Low Battery Push Notifications** to

@@ -37,22 +37,28 @@ function Companion:refresh()
   self.subscription, self.sequence = self.nonce(), 0
   self.state.online = false
   self.account = account
-  self:cancel_management(same_account)
+  local interrupted = self:cancel_management()
   self.on_state(self.state)
   if account and account ~= 0 then
     self.send(self.subscription)
   end
+  -- A keypad refusal may immediately request History on the new subscription.
+  if same_account then
+    for _, pending in pairs(interrupted) do
+      if pending.kind ~= "users_probe" then
+        pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
+      end
+    end
+  end
 end
 
-function Companion:cancel_management(settle)
+function Companion:cancel_management()
   local requests = self.management
   self.management = {}
   for _, pending in pairs(requests) do
     pending.timer.cancel()
-    if settle and pending.kind ~= "users_probe" then
-      pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
-    end
   end
+  return requests
 end
 
 function Companion:read_management(kind, callback, change)

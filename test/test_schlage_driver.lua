@@ -63,6 +63,7 @@ local tokens = {
   "SENTINEL-PIN",
   "SENTINEL-SRP-private",
   "SENTINEL-web-identity",
+  "006617",
 }
 local JSON = require("JSON")
 local f = assert(io.open("test/fixtures/schlage/cognito-vectors.json"))
@@ -162,6 +163,7 @@ local ok, err, output = T.capture(function()
       {
         deviceId = "synthetic-1",
         devicetypeId = "be499wifi",
+        connected = true,
         CAT = tokens[6],
         SAT = tokens[7],
         attributes = {
@@ -192,6 +194,89 @@ local ok, err, output = T.capture(function()
   T.eq("the setup reply echoes the request", setup_reply.request, "setup-tab")
   T.eq("the signed-in account lists its one discovered lock", #setup_reply.locks, 1)
   T.eq("opening the setup tab never adds a device", ShimPendingAdds(), 0)
+
+  T.section("Actual account entry point confirms a private keypad change")
+  local registry = require("schlage.registry")
+  local binding
+  for _, namespace in pairs(require("lib.bindings"):getBindings()) do
+    if namespace["synthetic-1"] then
+      binding = namespace["synthetic-1"].bindingId
+    end
+  end
+  local child = 401
+  local original_devices, original_send = C4.GetDevicesByC4iName, C4.SendToDevice
+  function C4:GetDevicesByC4iName(filename)
+    return filename == registry.DRIVER and { [child] = "Fixture lock" } or {}
+  end
+  local results = {}
+  function C4:SendToDevice(device, command, params, _, log_command)
+    if command == "SCHLAGE_MANAGEMENT_RESULT" then
+      results[#results + 1] = { device = device, log_command = log_command, data = JSON:decode(params.JSON) }
+    end
+  end
+  C4:Bind(C4:GetDeviceID(), binding, child, registry.INPUT, registry.CLASS)
+  local http = F.captureHttpTransfers()
+  local function cloud()
+    return http.requests[#http.requests]
+  end
+  local nonce = "native-keypad-fixture"
+  ReceivedFromProxy(binding, "REFRESH_STATE", { CHILD = tostring(child), NONCE = nonce })
+  local function mutation(request)
+    ExecuteCommand("SCHLAGE_KEYPAD_CHANGE", {
+      CHILD = tostring(child),
+      NONCE = nonce,
+      KIND = "keypad",
+      REQUEST = request,
+      JSON = JSON:encode({ action = "add", name = "Guest", pin = "006617" }),
+    })
+  end
+
+  local github = require("lib.github-updater")
+  local original_update = github.updateAll
+  local update_calls = 0
+  local update = require("deferred").new()
+  function github:updateAll()
+    update_calls = update_calls + 1
+    return update
+  end
+  mutation("add")
+  T.eq("the keypad request uses a private code-list GET", cloud().method, "GET")
+  cloud().reply(nil, 200, {}, "[]")
+  T.eq("the account dispatches the keypad command", cloud().method, "POST")
+  T.eq("the command preserves leading zeros as a width", JSON:decode(cloud().body).data.accessCodeLength, 6)
+  ExecuteCommand("Check_for_Updates")
+  T.eq("an in-flight keypad write prevents an update", update_calls, 0)
+  cloud().reply(nil, 200, {}, '{"accesscodeId":"created"}')
+  T.eq("cloud acknowledgement has not reached the companion yet", #results, 0)
+  local record = JSON:decode(http.requests[2].body).data
+  record.accesscodeId = "created"
+  cloud().reply(nil, 200, {}, JSON:newArray({ record }))
+  T.eq("confirmed result reaches only the bound companion", results[1].device, child)
+  T.eq("mutation confirmation disables Director command logging", results[1].log_command, false)
+  T.eq("only confirmed readback includes the expected PIN", results[1].data.rows[1].pin, "006617")
+
+  ExecuteCommand("Check_for_Updates")
+  T.eq("update can start after keypad confirmation", update_calls, 1)
+  local before_busy = #http.requests
+  mutation("update-running")
+  T.eq("an active update blocks a new cloud write", #http.requests, before_busy)
+  T.eq("the user sees the update reason", results[2].data.error, "update_in_progress")
+  update:resolve({})
+  github.updateAll = original_update
+
+  ReceivedFromProxy(binding, "MANAGEMENT_READ", {
+    CHILD = tostring(child),
+    NONCE = nonce,
+    KIND = "users_probe",
+    REQUEST = "probe",
+  })
+  cloud().reply(nil, 200, {}, JSON:newArray({ record }))
+  T.eq("background probe excludes a real-shaped PIN", results[3].data.rows[1].pin, nil)
+  http.restore()
+  C4:Unbind(child, registry.INPUT)
+  OnBindingChanged(binding, nil, false)
+  C4.GetDevicesByC4iName, C4.SendToDevice = original_devices, original_send
+
   ExecuteCommand("Discover_Locks")
   local old_discovery = requests[#requests]
   local prior_discovery = properties["Discovered Locks"]

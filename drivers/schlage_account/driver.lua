@@ -433,7 +433,7 @@ function OnDriverLateInit()
       return update_settings:get(name)
     end,
     busy = function()
-      if setup.running then
+      if setup.running or (keypad and keypad:busy()) then
         return true
       end
       if battery_push and (battery_push.active or #battery_push.jobs > 0) then
@@ -513,7 +513,7 @@ function OnDriverLateInit()
     return
   end
   account = value
-  client = Client.new(account, transport, monotonic)
+  client = Client.new(account, transport, monotonic, schedule)
   poller = Poller.new({
     now = monotonic,
     client = client,
@@ -572,8 +572,11 @@ function OnDriverLateInit()
     return poller:can_request()
   end, function(failure)
     poller:cooldown(failure)
-  end, keypad_fences)
+  end, keypad_fences, monotonic)
   bridge.on_keypad_change = function(device, change, current, callback)
+    if updater and updater.active then
+      return callback(nil, { category = "update_in_progress" })
+    end
     return keypad:change(device, change, current, callback)
   end
   bridge.on_management_read = function(id, kind, callback)

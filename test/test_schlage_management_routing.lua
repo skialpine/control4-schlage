@@ -135,6 +135,7 @@ T.eq("late mutation results cannot publish PINs after rebinding", #sent, before)
 T.section("Companions only accept their current matching reply")
 local provider, nonce, replies, outgoing = account_id, 0, {}, {}
 local clock = F.virtualClock()
+local registered
 local companion = Companion.new({
   nonce = function()
     nonce = nonce + 1
@@ -157,7 +158,9 @@ local companion = Companion.new({
     }
   end,
   on_state = function() end,
-  send = function() end,
+  send = function(subscription)
+    registered = subscription
+  end,
   send_management = function(subscription, kind, request)
     outgoing[#outgoing + 1] = { subscription = subscription, kind = kind, request = request }
   end,
@@ -222,5 +225,16 @@ companion:read_management("history", receive)
 companion:suspend()
 clock.run(45000)
 T.eq("suspending a lock discards its outstanding request", #replies, 5)
+companion:refresh()
+companion:read_management("keypad", function(_, err)
+  T.eq("interrupted keypad operation needs readback in Schlage Home", err, "keypad_unconfirmed")
+  companion:read_management("history", function() end)
+  T.eq(
+    "the account receives the new subscription before the follow-up History read",
+    outgoing[#outgoing].subscription,
+    registered
+  )
+end)
+companion:refresh()
 clock.restore()
 T.finish()

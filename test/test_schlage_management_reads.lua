@@ -1,54 +1,33 @@
 require("c4_shim")
 local T = require("testlib")
+local F = require("c4_fixtures")
 local Client = require("schlage.client")
 local Transport = require("schlage.transport")
 
 local transport = Transport.new({ api_url = "https://test.invalid", timeout = 15, api_key = "synthetic-key" })
-local requests, refreshes = {}, 0
+local http, clock = F.captureHttpTransfers(), F.virtualClock()
+local requests, refreshes = http.requests, 0
 local account = { generation = 1 }
 function account:ensure(callback, force)
   if force then
     refreshes = refreshes + 1
   end
-  callback({ access_token = "synthetic-token-" .. refreshes })
+  self.session = { access_token = "synthetic-token-" .. refreshes }
+  callback(self.session)
 end
 urlDo = function()
   error("Management requests must bypass the shared ETag cache")
 end
-function C4:url()
-  local transfer = {}
-  function transfer:SetOptions(options)
-    self.options = options
-  end
-  function transfer:OnHeaders(callback)
-    self.on_headers = callback
-  end
-  function transfer:OnBodyChunk(callback)
-    self.on_chunk = callback
-  end
-  function transfer:OnDone(callback)
-    self.on_done = callback
-  end
-  function transfer:Get(url, headers)
-    self.method, self.url, self.headers = "GET", url, headers
-    requests[#requests + 1] = self
-  end
-  function transfer:Cancel()
-    self.cancelled = true
-  end
-  function transfer.reply(network_error, code, headers, body)
-    local response = { code = code, headers = headers }
-    transfer.on_headers(transfer, response)
-    local stopped
-    if body ~= nil then
-      local chunk = type(body) == "string" and body or JSON:encode(body)
-      stopped = transfer.on_chunk(transfer, response, chunk)
-    end
-    transfer.on_done(transfer, { response }, (network_error or stopped) and 1 or 0)
-  end
-  return transfer
-end
-local client = Client.new(account, transport)
+local client = Client.new(account, transport, function()
+  return clock.now() / 1000
+end, function(seconds, callback)
+  local timer = C4:SetTimer(seconds * 1000, callback)
+  return {
+    cancel = function()
+      timer:Cancel()
+    end,
+  }
+end)
 local rows, err
 local function receive(value, problem)
   rows, err = value, problem
@@ -148,19 +127,35 @@ client:read_management("second", "users", receive)
 client:cancel()
 T.truthy("invalidation cancels outstanding management reads", request().cancelled)
 T.eq("invalidation reports cancellation", err.category, "cancelled")
+T.section("Staggered authorization errors share a renewed token")
+client:read_management("first", "users", receive)
+local earlier = request()
+client:read_management("second", "users", receive)
+local later = request()
+local before_renewal = refreshes
+earlier.reply(nil, 401, {}, "{}")
+request().reply(nil, 200, {}, "[]")
+local before_second_retry = #requests
+later.reply(nil, 401, {}, "{}")
+T.eq("the later 401 still issues its own retry", #requests, before_second_retry + 1)
+T.eq("the later 401 reuses the token the first read renewed", refreshes, before_renewal + 1)
+T.eq("the retry uses the new bearer", request().headers.Authorization, "Bearer synthetic-token-" .. refreshes)
+request().reply(nil, 200, {}, "[]")
+
 T.section("History and Users return public fields only")
 client:lock_users("second", false, receive)
 request().reply(
   nil,
   200,
   {},
-  '[{"accesscodeId":"guest","friendlyName":"Guest","disabled":1,"accessCode":"sentinel-pin"},'
+  '[{"accesscodeId":"guest","friendlyName":"Guest","disabled":1,"accessCode":"008421"},'
     .. '{"accesscodeId":"owner","friendlyName":"Owner","disabled":false,"notification":"sentinel-private"}]'
 )
 T.eq("named users preserve disabled status", rows, {
   { id = "guest", name = "Guest", enabled = false },
   { id = "owner", name = "Owner", enabled = true },
 })
+T.excludes("background Users replies omit the real-shaped PIN", JSON:encode(rows), "008421")
 T.excludes("user replies contain no raw cloud fields", JSON:encode(rows), "sentinel")
 
 client:lock_history("second", receive)
@@ -177,7 +172,7 @@ T.eq(
   request().url,
   "https://test.invalid/devices/second/storage/accesscode"
 )
-request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"sentinel-pin"}]')
+request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"008421"}]')
 T.eq("events preserve equal timestamps and use localizable UTC epoch values", rows, {
   { id = 2, at = 1767225601, action = "Unlocked", source = "Guest" },
   { id = 3, at = 1767225601, action = "Unlocked", source = "Keypad" },
@@ -192,6 +187,20 @@ T.eq("restricted user list retains keypad history with source fallback", rows[1]
 client:lock_history("second", receive)
 request().reply(nil, 200, {}, '[{"createdAt":"2026-02-30T00:00:00Z","message":"RESET_LOGS"}]')
 T.eq("invalid timestamps are rejected", err.category, "malformed_response")
+T.section("History finishes while optional attribution is still waiting")
+client:lock_history("second", receive)
+request().reply(nil, 200, {}, '[{"createdAt":"2026-01-01T00:00:01Z","message":{"eventCode":2,"keypadUuid":"guest"}}]')
+local lookup = request()
+clock.run(10000)
+T.eq("History falls back to the source from its original event", rows[1].source, "Keypad")
+T.truthy("optional attribution is cancelled at the budget", lookup.cancelled)
+lookup.reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"008421"}]')
+T.eq("late attribution cannot overwrite the completed History response", rows[1].source, "Keypad")
+client:lock_history("second", receive)
+local no_identifier = request()
+no_identifier.reply(nil, 200, {}, '[{"createdAt":"2026-01-01T00:00:01Z","message":{"eventCode":2}}]')
+T.eq("keypad events without identifiers do not start the extra Users GET", request(), no_identifier)
+
 T.section("Users fetch the current PIN without retaining a previous result")
 client:lock_users("second", true, receive)
 request().reply(
@@ -239,4 +248,6 @@ T.eq("authorized Users response received the test PIN", rows[1].pin, "802163")
 T.excludes("raw PIN never reaches the captured output", transcript, "802163")
 T.falsy("raw debug switches stay disabled", DEBUGPRINT or DEBUG_URL or DEBUG_RFN)
 T.eq("user lists are never persisted", writes, 0)
+http.restore()
+clock.restore()
 T.finish()

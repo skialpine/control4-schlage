@@ -5,11 +5,12 @@ local bytes = require("crypto.utils").bytes
 local Keypad = {}
 Keypad.__index = Keypad
 
-function Keypad.new(account, transport, schedule, can_request, rate_limit, fences)
+function Keypad.new(account, transport, schedule, can_request, rate_limit, fences, now)
   return setmetatable({
     account = account,
     transport = transport,
     schedule = schedule,
+    now = now,
     can_request = can_request,
     rate_limit = rate_limit,
     jobs = {},
@@ -172,7 +173,7 @@ end
 
 function Keypad:change(device, change, current, callback)
   local id = device.id
-  if self.jobs[id] or (self.fences[id] or 0) > C4:GetTime() then
+  if self.jobs[id] or (self.fences[id] or 0) > self.now() then
     return callback(nil, { category = "keypad_busy" })
   end
   if
@@ -240,7 +241,7 @@ function Keypad:change(device, change, current, callback)
           return done(nil, { category = "management_unavailable" })
         end
         job.wrote = true
-        self.fences[id] = C4:GetTime() + 65000
+        self.fences[id] = self.now() + 65
       end
       -- Set the handle only if this call is still active after a synchronous reply.
       local active = {}
@@ -372,7 +373,21 @@ function Keypad:change(device, change, current, callback)
         filterValue = filter,
       }
       local operation = change.action == "delete" and "delete_notification" or "rename_notification"
-      call(operation, notification, verify_notification)
+      paired_notification(identity, target_id, function(latest, failure)
+        if failure then
+          return finish(nil, "keypad_unconfirmed")
+        end
+        if
+          (not latest and change.action == "delete")
+          or (renamed and latest and latest.active == pair.active and latest.filterValue == filter)
+        then
+          return finish(result)
+        end
+        if not latest or latest.active ~= pair.active or latest.filterValue ~= pair.filterValue then
+          return finish(nil, "keypad_unconfirmed")
+        end
+        call(operation, notification, verify_notification)
+      end)
     end
     local function verify(attempt)
       read_codes(function(loaded, failure)
@@ -408,6 +423,9 @@ function Keypad:change(device, change, current, callback)
       end)
     end
     call(actions[change.action], body, function(response, failure)
+      if failure and not job.wrote then
+        return finish(nil, failure.category)
+      end
       if
         failure
         and (
@@ -481,6 +499,19 @@ function Keypad:change(device, change, current, callback)
       end
     end,
   }
+end
+
+function Keypad:busy()
+  local now = self.now()
+  local pending = next(self.jobs) ~= nil
+  for id, deadline in pairs(self.fences) do
+    if deadline > now then
+      pending = true
+    else
+      self.fences[id] = nil
+    end
+  end
+  return pending
 end
 
 function Keypad:destroy()

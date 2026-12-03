@@ -130,6 +130,21 @@ function Management.users(records, show_pins)
   return users
 end
 
+function Management.needs_attribution(records)
+  for _, record in ipairs(records) do
+    local message = record.message
+    local event = type(message) == "table" and events[message.eventCode]
+    if event and event[3] then
+      for _, id in ipairs({ message.keypadUuid or false, message.accessorUuid or false }) do
+        if type(id) == "string" and id ~= "" then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
 function Management.history(records, users)
   local names = {}
   for _, user in ipairs(users or {}) do
