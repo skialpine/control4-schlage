@@ -153,7 +153,8 @@
       state = result;
       draw(state);
       message(state.busy ? "Setup is already in progress." :
-        !state.ready ? "Sign in on the Properties tab and wait for lock discovery." :
+        !state.ready ? "For first-time setup, enter your Schlage email and password on the Properties tab, " +
+          "then select Sign In on the Actions tab. Once discovery finishes, click Refresh list." :
         !state.locks.length ? "No supported locks were discovered." :
         !state.rooms.length ? "Add a room to the project before setting up locks." :
         state.locks.every(function (lock) { return lock.assigned; }) ? "All discovered locks are already set up." : "");
