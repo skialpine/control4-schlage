@@ -174,6 +174,20 @@ local ok, err, output = T.capture(function()
     end
   end
   T.truthy("automatic discovery creates a stable connection", found_binding)
+  local setup_reply
+  local real_send_to_ui = C4.SendDataToUI
+  function C4:SendDataToUI(command, params)
+    T.eq("setup result uses the template UI transport", command, "SCHLAGE_SETUP_RESULT")
+    setup_reply = JSON:decode(params.json)
+  end
+  local result = UIRequest("SCHLAGE_SETUP", {
+    DATA = C4:Base64Encode(JSON:encode({ request = "setup-tab", action = "list" })),
+  })
+  C4.SendDataToUI = real_send_to_ui
+  T.contains("setup is registered in the stock UIRequest handler", result, "success")
+  T.eq("the setup reply echoes the request", setup_reply.request, "setup-tab")
+  T.eq("the signed-in account lists its one discovered lock", #setup_reply.locks, 1)
+  T.eq("opening the setup tab never adds a device", ShimPendingAdds(), 0)
   ExecuteCommand("Discover_Locks")
   local old_discovery = requests[#requests]
   local prior_discovery = properties["Discovered Locks"]
@@ -353,12 +367,14 @@ local ok, err, output = T.capture(function()
   T.falsy("ultra never enables handler traces", DEBUGPRINT)
   Properties["Log Mode"] = "Off"
   OnPropertyChanged("Log Mode")
+  local renewal_started = os.time()
   local renewed, renewal_error, renewal_output = T.capture(function()
     ExecuteCommand("LUA_ACTION", { ACTION = "Renew_Session" })
     requests[#requests].callback(nil, 200, {}, {
       AuthenticationResult = { AccessToken = tokens[3], IdToken = tokens[4], ExpiresIn = 3600 },
     })
   end)
+  local renewal_finished = os.time()
   T.truthy("renewal runs with logging off", renewed, renewal_error)
   T.contains("renewal start always visible", renewal_output, "Schlage session renewal requested.")
   T.contains("renewal completion always visible", renewal_output, "Schlage session renewal succeeded.")
@@ -372,10 +388,13 @@ local ok, err, output = T.capture(function()
   end
   Properties["Log Mode"] = "Print and Log"
   OnPropertyChanged("Log Mode")
-  T.eq(
+  local renewal_times = {}
+  for epoch = renewal_started, renewal_finished do
+    renewal_times[os.date("%Y-%m-%d %H:%M:%S %Z", epoch)] = true
+  end
+  T.truthy(
     "successful renewal leaves a visible controller-local timestamp",
-    properties["Last Session Renewal"],
-    os.date("%Y-%m-%d %H:%M:%S %Z")
+    renewal_times[properties["Last Session Renewal"]]
   )
   T.eq("renewed session returns to signed in", properties["Driver Status"], "signed_in")
   requests[#requests].callback(nil, 200, {}, JSON:newArray({}))

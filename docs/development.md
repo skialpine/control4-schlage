@@ -31,10 +31,11 @@ standalone lock archive is also built for Composer imports.
 DriverCentral listing for OSS-only projects. CI uploads OSS artifacts and passes
 no service credentials.
 
-The v0.9.109 build checks list spacing in preprocessed documentation. Keep
-that check enabled for the OSS build. The new shared companion setup helper is
-available in source, but Schlage does not call it or bundle it in the runtime;
-per-lock selection and room placement still belong to the installer.
+The v0.9.109 build introduced the list-spacing check for preprocessed
+documentation. The account's Set Up Locks tab uses the template UI kit and
+companion helper. The tab lists supported locks and Composer rooms, previews the
+selected placements, and revalidates discovery and bindings on confirmation.
+Manual companion selection remains available through Composer Properties.
 
 DriverWorks prohibits UpdateProperty during OnDriverInit. Both drivers publish
 startup properties in OnDriverLateInit; variable registration and binding

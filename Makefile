@@ -3,7 +3,7 @@
 
 PROJECT_NAME  := control4-schlage
 DISTRIBUTIONS := drivercentral oss
-README_DRIVER := schlage_account
+README_DRIVER := root
 # A new repo has no driver until its first lands, and builds and verifies nothing.
 DRIVERS       := $(wildcard drivers/*/driver.xml)
 
@@ -238,9 +238,9 @@ docs: docs-readme docs-html docs-pdf docs-drivercentral ## Generate all document
 
 docs-readme: preprocess $(VENV_STAMP)
 	rm -rf ./images
-	@if [ -d build/oss/drivers/$(README_DRIVER)/www/documentation/images ]; then cp -r build/oss/drivers/$(README_DRIVER)/www/documentation/images .; fi
+	@if [ -d documentation/images ]; then cp -r documentation/images .; fi
 	$(VENV_PY) tools/docs.py readme \
-		build/oss/drivers/$(README_DRIVER)/www/documentation/index.md README.md
+		build/oss/documentation/index.md README.md
 
 
 # What a DriverCentral upload needs beyond the zip and the PDFs: the listing's
@@ -255,7 +255,7 @@ docs-drivercentral: preprocess $(VENV_STAMP)
 define DOCS_DRIVERCENTRAL
 	@rm -rf dist/drivercentral/listing && mkdir -p dist/drivercentral/listing
 	$(VENV_PY) tools/docs.py revisions \
-		build/drivercentral/drivers/$(README_DRIVER)/www/documentation/index.md \
+		build/drivercentral/documentation/index.md \
 		dist/drivercentral/listing/revisions.html
 	@if [ -f resources/drivercentral/description.md ]; then \
 		$(VENV_PY) tools/docs.py description \

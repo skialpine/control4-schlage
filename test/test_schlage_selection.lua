@@ -91,7 +91,6 @@ T.eq("reappearance restores label", e.lock_label, "Front Door")
 
 T.section("Multiple companions are independent, including within one room")
 local a, b = fixture(), fixture()
-a.room, b.room = 7, 7 -- room is project placement, never a selection constraint
 a.selection:refresh()
 b.selection:refresh()
 a.catalog(devices)
@@ -101,7 +100,6 @@ b.selection:choose_lock("Garage Door")
 a.catalog(devices)
 b.catalog(devices)
 T.eq("same-room companions choose different physical locks", { a.selection.id, b.selection.id }, { "front", "garage" })
-T.eq("selection does not move companions", { a.room, b.room }, { 7, 7 })
 
 T.section("Account changes, stale replies, restart and explicit deselection")
 e = fixture(nil, { [11] = "First", [22] = "Second" })
@@ -141,6 +139,43 @@ T.eq("clear choice stays offline and unbound", restarted.provider, 0)
 T.falsy(
   "explicitly cleared selection rejects late old-lock handoff",
   restarted.selection:accepts({ id = "front", scope = "different-account-scope", online = true, bolt = "locked" })
+)
+
+T.section("The guided setup binds a new companion after its Init")
+local unconfigured = fixture(nil, { [11] = "First account", [22] = "Second account" })
+unconfigured.selection:refresh()
+unconfigured.provider = 22
+unconfigured.selection:binding_changed()
+T.eq("the new binding selects its actual account", unconfigured.selection.account, 22)
+T.eq("catalog request goes to the bound account", unconfigured.sent[1].source, 22)
+T.truthy(
+  "the new companion can adopt the binding's identity",
+  unconfigured.selection:accepts({
+    id = "garage",
+    scope = "scope-B",
+    online = true,
+    bolt = "locked",
+  })
+)
+unconfigured.selection:adopt({ id = "garage", scope = "scope-B" })
+T.eq("adoption persists the exact physical lock and account", unconfigured.saved, {
+  schema = 1,
+  account = 22,
+  id = "garage",
+  scope = "scope-B",
+})
+local configured = fixture(unconfigured.saved, unconfigured.accounts)
+configured.provider = 11
+configured.selection:binding_changed()
+T.eq("a configured lock retains its saved account", configured.selection.account, 22)
+T.falsy(
+  "a bound-but-different lock cannot replace a saved selection",
+  configured.selection:accepts({
+    id = "front",
+    scope = "scope-A",
+    online = true,
+    bolt = "locked",
+  })
 )
 
 T.section("Unavailable discovery and duplicate/special names stay usable")

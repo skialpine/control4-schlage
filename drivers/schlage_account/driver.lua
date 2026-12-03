@@ -17,6 +17,9 @@ local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
 local BatteryAlert = require("schlage.battery_alert")
 local Events = require("lib.events")
+local Setup = require("schlage.setup")
+local SetupPage = require("lib.ui.page")
+local setupParams = require("lib.ui.page-params")
 local LockName = require("schlage.lock_name")
 local PushNotifications = require("schlage.push_notifications")
 local crypto = require("crypto")
@@ -24,6 +27,36 @@ local bytes = require("crypto.utils").bytes
 local account, client, log_timer, bridge, poller, commands, updater, update_settings
 local battery_alert, battery_push, latest_battery_alert
 local presentation_ready = false
+local setup = Setup.new(function()
+  if presentation_ready and account and account.session and poller and poller:fresh() then
+    return bridge
+  end
+end)
+
+UIR.suppressDebug.SCHLAGE_SETUP = true
+function UIR.SCHLAGE_SETUP(raw)
+  local params = setupParams(raw or {})
+  if type(params.request) ~= "string" or #params.request > 100 then
+    return
+  end
+  local function reply(result)
+    result.request = params.request
+    SetupPage.send("SCHLAGE_SETUP_RESULT", result)
+  end
+  if params.action == "list" then
+    reply(setup:state())
+  elseif params.action == "preview" then
+    reply(setup:preview(params.choices))
+  elseif params.action == "apply" then
+    if updater and updater.active then
+      reply({ error = "Wait for the driver update check to finish, then try again." })
+      return
+    end
+    setup:apply(params.token, reply)
+  else
+    reply({ error = "Unknown setup action." })
+  end
+end
 local function monotonic()
   return C4:GetTickCount() / 1000
 end
@@ -118,6 +151,7 @@ local function status(category)
 end
 
 local function empty_discovery()
+  setup:invalidate()
   if battery_push then
     battery_push:cancel()
   end
@@ -216,6 +250,7 @@ end
 
 function OnDriverInit()
   presentation_ready = false
+  setup:invalidate()
   if battery_push then
     battery_push:stop()
   end
@@ -363,6 +398,9 @@ function OnDriverLateInit()
       return update_settings:get(name)
     end,
     busy = function()
+      if setup.running then
+        return true
+      end
       if battery_push and (battery_push.active or #battery_push.jobs > 0) then
         return true
       end
@@ -650,6 +688,8 @@ function ExecuteCommand(command, params)
 end
 
 function OnDriverDestroyed()
+  presentation_ready = false
+  setup:invalidate()
   if battery_push then
     battery_push:stop()
   end

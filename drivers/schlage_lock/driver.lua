@@ -231,6 +231,9 @@ end
 
 function OnBindingChanged(binding)
   if binding == Registry.INPUT and companion then
+    if selection then
+      selection:binding_changed()
+    end
     companion:refresh()
   elseif binding == 5001 and companion then
     proxy_status, proxy_identity = nil, nil
