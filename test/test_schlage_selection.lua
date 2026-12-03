@@ -143,6 +143,43 @@ T.falsy(
   restarted.selection:accepts({ id = "front", scope = "different-account-scope", online = true, bolt = "locked" })
 )
 
+T.section("The guided setup binds a new companion after its Init")
+local unconfigured = fixture(nil, { [11] = "First account", [22] = "Second account" })
+unconfigured.selection:refresh()
+unconfigured.provider = 22
+unconfigured.selection:binding_changed()
+T.eq("the new binding selects its actual account", unconfigured.selection.account, 22)
+T.eq("catalog request goes to the bound account", unconfigured.sent[1].source, 22)
+T.truthy(
+  "the new companion can adopt the binding's identity",
+  unconfigured.selection:accepts({
+    id = "garage",
+    scope = "scope-B",
+    online = true,
+    bolt = "locked",
+  })
+)
+unconfigured.selection:adopt({ id = "garage", scope = "scope-B" })
+T.eq("adoption persists the exact physical lock and account", unconfigured.saved, {
+  schema = 1,
+  account = 22,
+  id = "garage",
+  scope = "scope-B",
+})
+local configured = fixture(unconfigured.saved, unconfigured.accounts)
+configured.provider = 11
+configured.selection:binding_changed()
+T.eq("a configured lock retains its saved account", configured.selection.account, 22)
+T.falsy(
+  "a bound-but-different lock cannot replace a saved selection",
+  configured.selection:accepts({
+    id = "front",
+    scope = "scope-A",
+    online = true,
+    bolt = "locked",
+  })
+)
+
 T.section("Unavailable discovery and duplicate/special names stay usable")
 e = fixture()
 e.selection:refresh()

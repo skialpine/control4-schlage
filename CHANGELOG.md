@@ -1,116 +1,93 @@
-# <span style="color:#109EFF">Changelog</span>
+# Changelog
 
-<!--
-Template for a new release entry (copy below the heading, fill in, uncomment):
-
-## v[Version] - YYYY-MM-DD
+## v2026120302-beta.1 - 2026-12-03
 
 ### Added
-- Added
 
-### Fixed
-- Fixed
+- **Set Up Locks** on Schlage Account lets you choose rooms for discovered
+  locks, review the placement, and add the lock drivers in one step.
 
 ### Changed
-- Changed
 
-### Removed
-- Removed
--->
+- Rewrote the installer guides around installation, Navigator setup, updates,
+  battery alerts, and troubleshooting.
 
 ## v2026120301-beta.1 - 2026-12-03
 
 ### Changed
 
-- Update the Finite Labs template to v0.9.129.
-- Bundle Schlage Lock inside the Schlage Account package. After the account
-  reloads, it installs or updates the bundled companion on the controller.
-- Keep a standalone Schlage Lock package for Composer imports.
+- Updating Schlage Account also updates its lock companions. The standalone
+  Schlage Lock package is available for importing the driver into Composer.
 
 ## v2026111601-beta.1 - 2026-11-16
 
-### Changed
+### Fixed
 
-- Update the shared template from v0.9.103 to v0.9.109, including documentation
-  list-spacing fixes and an additional build check.
-- Keep the current per-lock Properties setup. The new shared companion setup
-  helper is available in source for a separate future integration.
+- Improved list formatting in the Composer Documentation tab.
 
 ## v2026111401-beta.1 - 2026-11-14
 
 ### Fixed
 
-- Recover lock programming when saved event or condition entries are incomplete,
-  while keeping valid event IDs and existing programming.
+- Existing lock events and conditions recover from incomplete saved settings
+  while retaining their Composer programming.
+- Improved connection recovery and the order of the Composer lock conditions.
 
 ### Changed
 
-- Update the shared template from v0.9.80 to v0.9.103, including connection
-  recovery and sorted Composer lock conditions.
-- Populate Log Level from the shared logger. Credentials remain masked at Ultra.
+- The **Log Level** dropdown includes the available levels. Credentials remain
+  masked at Ultra.
 
 ## v2026110607-beta.1 - 2026-11-06
 
 ### Added
 
-- Account-wide Low Battery Push Notifications On/Off, local reminder time and
-  battery threshold for all discovered locks, with once-per-local-date
-  suppression preserved across reloads.
-- Automatic Schlage-owned Control4 notification entries, visible Control4 lock
-  names in alert text, a Daily Low Battery Alert Composer event and message
-  variable, and a separately labeled test action. No manual agent programming is
-  required; controller push-delivery validation is pending.
+- Control4 app reminders for low Schlage batteries. Choose a time and threshold
+  on **Schlage Account**. A restart does not trigger a second reminder that day.
+- **Test Battery Alert** checks delivery without operating a lock. **Daily Low
+  Battery Alert** and **BATTERY_ALERT_MESSAGE** are available for custom
+  programming.
 
 ## v2026110606-beta.1 - 2026-11-06
 
 ### Fixed
 
-- Distinguish observed changes outside a matching pending Control4 command when
-  setting the native lock notification MANUAL flag. Keep initialization,
-  fault/unknown, duplicate-state, and command-confirmation behavior separate.
+- Improved how Control4 distinguishes its own commands from changes made at the
+  lock or through Schlage Home.
 
 ## v2026110605-beta.1 - 2026-11-06
 
 ### Fixed
 
-- Initialize the native lock proxy on synchronization, reload, and reassignment;
-  send change notifications only when the reported bolt status changes.
-- Include a readable Last Action description and public source in native lock
-  change notifications for Navigator presentation.
+- Navigator shows the reported bolt position after a restart or when a different
+  lock is selected.
+- Lock changes show a readable **Last Action** description in Navigator.
 
 ## v2026110604-beta.1 - 2026-11-06
 
 ### Changed
 
-- Display Last Session Renewal, Last Update Check, and Last Update in the
-  controller local time with its time-zone abbreviation.
+- **Last Session Renewal**, **Last Update Check**, and **Last Update** show the
+  controller's local time and time zone.
 
 ## v2026110603-beta.1 - 2026-11-06
 
 ### Fixed
 
-- Check reported state at five and eleven seconds as well as the existing
-  confirmation times, reducing gaps while keeping a seven-read maximum.
-- Allow fresh background discovery to confirm a completed command without
-  waiting for the next individual read. Pre-write and superseded responses
-  cannot confirm commands, and rejected writes remain rejected.
+- Control4 picks up the new bolt position sooner after a lock or unlock command.
 
 ## v2026110602-beta.1 - 2026-11-06
 
 ### Added
 
-- GitHub release updates with shared automatic-update/channel settings, one
-  account coordinator, manual checks, and lasting update feedback.
-- Local allowlisted Diagnostics Snapshot actions on both drivers.
-- Stable Composer events and conditions for reported availability, bolt/fault,
-  low battery, and command outcomes, without movement events on initial sync.
-- Independent Composer icons for the account and lock drivers.
-- Same-day release revisions and tag/package version consistency checks.
+- **Automatic Updates**, a choice of **Stable** and **Prerelease** channels, and
+  a manual **Check for Updates** action.
+- **Diagnostics Snapshot** actions on the account and lock drivers.
+- Composer events and conditions for availability, bolt state, low battery, and
+  command outcomes.
+- Distinct Composer icons for the account and lock.
 
 ### Fixed
 
-- Rapid generic Door Lock toggles reverse the pending target while retaining
-  observed-state reporting and command expiry rules.
-- Newer explicit commands can follow successful cloud acknowledgement without
-  waiting for superseded confirmation reads.
-- Unchanged public lock identities are no longer persisted on every snapshot.
+- A second Navigator tap can reverse a pending lock action. The display still
+  shows the last reported bolt state.

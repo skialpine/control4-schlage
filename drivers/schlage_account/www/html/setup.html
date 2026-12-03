@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set Up Locks</title>
+<style>
+<!-- #embed ../../../../src/lib/ui/style.css -->
+.setup-page { max-width: 780px; margin: 0 auto; padding: 16px; }
+.setup-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.setup-page table { width: 100%; }
+.setup-page td select { width: 100%; }
+.setup-message { margin: 12px 0; min-height: 1.5em; }
+.setup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.setup-review { margin: 8px 0 0 20px; }
+</style>
+</head>
+<body>
+<main class="setup-page">
+  <div class="setup-heading">
+    <h1>Set Up Locks</h1>
+    <button class="btn btn-secondary" type="button" id="refresh">Refresh list</button>
+  </div>
+  <section class="card" aria-label="Discovered locks">
+    <p>Choose a room for each lock you want to add.</p>
+    <p id="status" class="setup-message" role="status" aria-live="polite">Loading discovered locks…</p>
+    <form id="selection" hidden>
+      <table>
+        <thead><tr><th scope="col">Lock</th><th scope="col">Room</th></tr></thead>
+        <tbody id="locks"></tbody>
+      </table>
+      <div class="setup-actions"><button class="btn btn-primary" type="submit" id="reviewButton" disabled>Review selection</button></div>
+    </form>
+    <section id="review" hidden aria-labelledby="reviewHeading">
+      <h3 id="reviewHeading">Review selection</h3>
+      <ul id="reviewItems" class="setup-review"></ul>
+      <div class="setup-actions">
+        <button class="btn btn-primary" type="button" id="apply">Add selected locks</button>
+        <button class="btn btn-secondary" type="button" id="back">Back</button>
+      </div>
+    </section>
+  </section>
+</main>
+<script>
+<!-- #embed ../../../../src/lib/ui/page.js -->
+(function () {
+  var byId = function (id) { return document.getElementById(id); };
+  var choices = Object.create(null);
+  var requestPrefix = Math.random().toString(36).slice(2);
+  var nextRequest = 0;
+  var pending, review, state, applying = false;
+
+  function message(text) {
+    byId("status").textContent = text;
+  }
+
+  function selected() {
+    return Object.keys(choices).map(function (id) {
+      return { id: Number(id), room: choices[id] };
+    });
+  }
+
+  function rendering() {
+    byId("refresh").disabled = applying || !!pending;
+    byId("selection").hidden = !!review || !state || !state.ready || !state.locks.length;
+    byId("review").hidden = !review;
+    byId("reviewButton").disabled = !selected().length || !!pending || (state && state.busy);
+    byId("apply").disabled = !!pending;
+    byId("back").disabled = !!pending;
+  }
+
+  function request(action, params, done, timeout) {
+    if (pending) return;
+    var id = requestPrefix + "-" + (++nextRequest);
+    var timer = setTimeout(function () {
+      pending = null;
+      done({ error: "The driver did not reply. Refresh the list before trying again." });
+      rendering();
+    }, timeout || 12000);
+    pending = { id: id, timer: timer, done: done };
+    params.request = id;
+    params.action = action;
+    rendering();
+    Kit.sendCommand("SCHLAGE_SETUP", params);
+  }
+
+  function receive(result) {
+    if (!pending || result.request !== pending.id) return;
+    var callback = pending.done;
+    clearTimeout(pending.timer);
+    pending = null;
+    callback(result);
+    rendering();
+  }
+
+  function draw(result) {
+    var body = byId("locks");
+    body.textContent = "";
+    var kept = Object.create(null);
+    result.locks.forEach(function (lock) {
+      var row = body.insertRow();
+      row.insertCell().textContent = lock.name;
+      var cell = row.insertCell();
+      if (lock.assigned) {
+        cell.textContent = "Already set up";
+        return;
+      }
+
+      var select = document.createElement("select");
+      select.setAttribute("aria-label", "Room for " + lock.name);
+      select.add(new Option("Skip this lock", ""));
+      result.rooms.forEach(function (room) {
+        select.add(new Option(room.name, String(room.id)));
+        if (choices[lock.id] === room.id) kept[lock.id] = room.id;
+      });
+      select.value = kept[lock.id] ? String(kept[lock.id]) : "";
+      select.disabled = result.busy || !result.rooms.length;
+      select.addEventListener("change", function () {
+        if (select.value === "") delete choices[lock.id];
+        else choices[lock.id] = Number(select.value);
+        rendering();
+      });
+      cell.appendChild(select);
+    });
+    choices = kept;
+  }
+
+  function refresh(summary) {
+    if (pending) return;
+    review = null;
+    message("Loading discovered locks…");
+    request("list", {}, function (result) {
+      if (result.error) {
+        state = null;
+        message(result.error);
+        return;
+      }
+      state = result;
+      draw(state);
+      message(summary || (state.busy ? "Setup is already in progress." :
+        !state.ready ? "Sign in on the Properties tab and wait for lock discovery." :
+        !state.locks.length ? "No supported locks were discovered." :
+        !state.rooms.length ? "Add a room to the project before setting up locks." :
+        state.locks.every(function (lock) { return lock.assigned; }) ? "All discovered locks are already set up." : ""));
+    });
+  }
+
+  byId("refresh").addEventListener("click", function () { refresh(); });
+  byId("selection").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var selectedLocks = selected();
+    if (!selectedLocks.length) return;
+    request("preview", { choices: selectedLocks }, function (result) {
+      if (result.error) return message(result.error);
+      review = result;
+      byId("reviewItems").textContent = "";
+      review.items.forEach(function (item) {
+        var row = document.createElement("li");
+        row.textContent = item.name + " — " + item.room;
+        byId("reviewItems").appendChild(row);
+      });
+      message("Confirm to add the selected lock drivers. Existing drivers stay in their rooms.");
+    });
+  });
+
+  byId("back").addEventListener("click", function () {
+    review = null;
+    message("");
+    rendering();
+  });
+
+  byId("apply").addEventListener("click", function () {
+    if (!review || pending) return;
+    var confirmed = review;
+    applying = true;
+    message("Setting up the selected locks…");
+    request("apply", { token: confirmed.token }, function (result) {
+      applying = false;
+      review = null;
+      var summary = result.error || (result.added + " added, " + result.kept +
+        " already set up, " + result.incomplete + " incomplete.");
+      if (result.interrupted) summary += " Discovery or the project changed. Review remaining locks again.";
+      refresh(summary);
+    }, 15000 + confirmed.items.length * 35000);
+  });
+
+  Kit.demoMode(function (command, params) {
+    if (command !== "SCHLAGE_SETUP") return;
+    Kit.deliver("SCHLAGE_SETUP_RESULT", { request: params.request, ready: true,
+      locks: [], rooms: [], error: "Connect to an account in Composer to set up locks." });
+  });
+  Kit.connectDriver({ handlers: { SCHLAGE_SETUP_RESULT: receive }, onConnect: function () { refresh(); } });
+}());
+</script>
+</body>
+</html>

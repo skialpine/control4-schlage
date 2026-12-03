@@ -90,6 +90,19 @@ function Selection:refresh()
   self.send(self.account, "SCHLAGE_CATALOG_REQUEST", { NONCE = self.request_nonce })
 end
 
+-- The template creates a companion before it binds it. An untouched
+-- companion can adopt that provider and the lock it reports on this binding.
+function Selection:binding_changed()
+  local bound = self.provider()
+  if self.auto_account and self.id == "" and bound > 0 then
+    self.account = bound
+    self.auto_account = false
+    self.allow_adopt = true
+    self.last_catalog = nil
+    self:refresh()
+  end
+end
+
 function Selection:choose_account(label)
   local account = self.account_labels[label]
   if label ~= Selection.NONE_ACCOUNT and not account then
@@ -119,6 +132,7 @@ function Selection:choose_lock(label)
     return
   end
   self.allow_adopt = false
+  self.auto_account = false
   self.detach()
   self.id, self.scope = device and device.id or "", device and device.scope or ""
   self:save()

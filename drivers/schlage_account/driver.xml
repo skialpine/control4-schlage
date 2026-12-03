@@ -22,6 +22,9 @@
   <config>
     <script file="driver.lua" jit="1"/>
     <documentation file="www/documentation/index.html"/>
+    <tabs>
+      <tab name="Set Up Locks" file="html/setup.html"/>
+    </tabs>
     <properties>
       <property>
         <name>Driver Settings</name>

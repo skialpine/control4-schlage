@@ -11,7 +11,7 @@ icon_style: shaped
 primary_color: '#109EFF'
 project_description: Native Schlage Home account and lock drivers for Control4
 project_name: control4-schlage
-readme_driver_slug: schlage_account
+readme_driver_slug: root
 repo_visibility: public
 stale_issues: false
-vendor_modules: bitn crypto
+vendor_modules: bitn crypto ui

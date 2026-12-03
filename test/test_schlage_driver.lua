@@ -174,6 +174,20 @@ local ok, err, output = T.capture(function()
     end
   end
   T.truthy("automatic discovery creates a stable connection", found_binding)
+  local setup_reply
+  local real_send_to_ui = C4.SendDataToUI
+  function C4:SendDataToUI(command, params)
+    T.eq("setup result uses the template UI transport", command, "SCHLAGE_SETUP_RESULT")
+    setup_reply = JSON:decode(params.json)
+  end
+  local result = UIRequest("SCHLAGE_SETUP", {
+    DATA = C4:Base64Encode(JSON:encode({ request = "setup-tab", action = "list" })),
+  })
+  C4.SendDataToUI = real_send_to_ui
+  T.contains("setup is registered in the stock UIRequest handler", result, "success")
+  T.eq("the setup reply echoes the request", setup_reply.request, "setup-tab")
+  T.eq("the signed-in account lists its one discovered lock", #setup_reply.locks, 1)
+  T.eq("opening the setup tab never adds a device", ShimPendingAdds(), 0)
   ExecuteCommand("Discover_Locks")
   local old_discovery = requests[#requests]
   local prior_discovery = properties["Discovered Locks"]
