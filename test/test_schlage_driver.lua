@@ -216,6 +216,7 @@ local ok, err, output = T.capture(function()
     return name == LOCK_PACKAGE and { [201] = "Existing lock" } or getDevices(self, name)
   end
   install = F.captureTcpClient()
+  ShimPersistLand()
   OnDriverLateInit("DIT_UPDATING")
   install.restore()
   C4.GetDevicesByC4iName = getDevices
@@ -426,6 +427,27 @@ local ok, err, output = T.capture(function()
   T.eq("entering the email second starts sign-in", #requests, before_reverse_entry + 1)
   T.eq("reverse entry is acknowledged", properties["Driver Status"], "signing_in")
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_Out" })
+
+  local before_failed_save = #requests
+  enter("Schlage Email", tokens[1])
+  local native_persist_set = C4.PersistSetValue
+  function C4:PersistSetValue(key, value, encrypted)
+    if key == "SchlageCredentials" then
+      error("synthetic controller write failure")
+    end
+    return native_persist_set(self, key, value, encrypted)
+  end
+  enter("Schlage Password", tokens[2])
+  C4.PersistSetValue = native_persist_set
+  T.eq("failed credential write is reported", properties["Driver Status"], "storage_error")
+  T.eq("failed credential entry is cleared", properties["Schlage Password"], "")
+  T.eq("failed write does not start sign-in", #requests, before_failed_save)
+  ShimPersistLand()
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("reinit reads the saved email only", properties["Credentials"], "Email saved; enter password")
+  ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
+  T.eq("reinit cannot sign in with an unsaved password", #requests, before_failed_save)
 
   local before_pending_entry = #requests
   Properties["Schlage Email"] = tokens[1]

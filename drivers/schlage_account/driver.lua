@@ -486,7 +486,9 @@ function OnDriverLateInit()
   })
   local ok, value = pcall(Account.new, {
     config = Config,
-    store = persist,
+    -- Read the controller again on driver reinitialization. The shared persist
+    -- helper caches values before writing them, even when the write throws.
+    store = getmetatable(persist):new(),
     cognito = cognito,
     schedule = schedule,
     on_status = status,
