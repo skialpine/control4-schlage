@@ -69,9 +69,8 @@ The drivers SHALL reuse the template's GitHub Releases updater for installed pac
 The account driver SHALL authenticate with Schlage's Cognito user pool from the controller using the account credentials and SHALL require no external authentication service or runtime bridge.
 
 #### Scenario: Valid account
-- **WHEN** the installer saves the final required Schlage Home credential in Properties, in either order
-- **THEN** the controller starts one sign-in attempt and makes account discovery available after successful authentication.
-- **AND** the installer can use Actions → Sign In to retry with saved credentials.
+- **WHEN** the installer supplies valid Schlage Home credentials and starts sign-in
+- **THEN** the controller completes authentication and makes account discovery available.
 
 #### Scenario: Credentials or challenge rejected
 - **WHEN** authentication fails permanently or requires an unsupported challenge
