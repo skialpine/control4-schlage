@@ -2,10 +2,10 @@
 
 # Schlage Account
 
-Use Schlage Home locks in Control4 for lock and unlock, bolt status, and battery
-alerts. The account driver connects to Schlage Home over the internet. The
-driver supports Schlage Encode and Encode Plus Wi-Fi deadbolts and requires
-Control4 OS 3.4.1 or later.
+The SkiAlpine Labs Schlage drivers bring lock and unlock, bolt status, and
+battery alerts from Schlage Home into Control4. The account driver connects to
+Schlage Home over the internet. The driver supports Schlage Encode and Encode
+Plus Wi-Fi deadbolts and requires Control4 OS 3.4.1 or later.
 
 ## Install and sign in
 

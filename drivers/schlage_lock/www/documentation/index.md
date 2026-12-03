@@ -1,10 +1,10 @@
 # Schlage Lock
 
-Add one **Schlage Lock** driver per physical lock. Use the Schlage Account's
-**Set Up Locks** tab when available, or add the driver to the desired room
-manually. For manual setup, open **Properties**, choose **Schlage Account**,
-then choose the physical **Lock**. If there is only one account, Composer
-selects it automatically.
+Add one SkiAlpine Labs **Schlage Lock** driver per physical lock. Use the
+Schlage Account's **Set Up Locks** tab when available, or add the driver to the
+desired room manually. For manual setup, open **Properties**, choose **Schlage
+Account**, then choose the physical **Lock**. If there is only one account,
+Composer selects it automatically.
 
 You can place several locks in the same room. Each physical lock can be assigned
 to one Schlage Lock driver. Check **Selection Status** to confirm the
