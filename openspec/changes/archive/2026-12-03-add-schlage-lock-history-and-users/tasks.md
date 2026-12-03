@@ -17,9 +17,10 @@
 
 - [x] 3.1 Implement scoped add, edit, enable, disable, and delete operations with model-appropriate PIN validation. Verify leading zeros, per-lock duplicate PIN rejection without a write (including inactive codes and edits that keep their own PIN), targeted record updates, schedule and notification preservation, and rejection when settings cannot be preserved.
 - [x] 3.2 Connect Navigator mutation handlers to bounded readback and explicit outcomes. Verify duplicate submissions, outside edits, authorization loss, rate limiting, ambiguous writes, and late responses. Verify sanitized Control4 app refusal entries in History, the confirmation from fresh PIN readback, discarding obsolete results on identity change, and the absence of mutation replay or leakage to logs and persisted state.
-- [ ] 3.3 Document the supported keypad operations and test them end to end with a temporary code on the BE499WB. Verify that keypad access follows the enabled state, existing settings survive edit, and the temporary code is removed after testing.
-  The installer verified adding a temporary user, renaming it with the same PIN, changing the PIN, disabling and re-enabling keypad access, and deleting the user on an Encode Plus. Control4 and Schlage Home agreed. Live preservation of an existing schedule and use-notification preference still needs verification.
+- [x] 3.3 Document the supported keypad operations and test them end to end with a temporary code on the BE499WB. Verify that keypad access follows the enabled state, existing settings survive edit, and the temporary code is removed after testing.
+  The installer verified adding a temporary user, renaming it with the same PIN, changing the PIN, disabling and re-enabling keypad access, and deleting the user on an Encode Plus. Control4 and Schlage Home agreed. The installer also renamed a scheduled temporary code in Control4 and verified in Schlage Home that the PIN, schedule, and use-notification preference were preserved. The temporary code was removed.
 
 ## 4. Integration verification
 
-- [ ] 4.1 Run `make check`, `make test`, and `make build`. Inspect both packages and verify upgrade behavior, existing lock controls, and binding retention on the supported Navigator/controller combination.
+- [x] 4.1 Run `make check`, `make test`, and `make build`. Inspect both packages and verify upgrade behavior, existing lock controls, and binding retention on the supported Navigator/controller combination.
+  The build, tests, and package checks passed. An in-place update retained the account session, lock assignments, and Door Lock bindings. The installer confirmed that lock and unlock still work from the Control4 app and that keypad access still works.
