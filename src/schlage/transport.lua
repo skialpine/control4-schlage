@@ -27,7 +27,7 @@ local permanent = {
 
 -- Management bodies can contain PINs. Use a cancellable transfer directly
 -- because urlDo retains raw responses in a shared, URL-keyed ETag cache.
-local function get_management(url, headers, callback, settings)
+local function private_request(method, url, encoded, headers, callback, settings)
   local chunks, bytes = {}, 0
   local max_bytes = 1024 * 1024
   local transfer = C4:url()
@@ -51,7 +51,15 @@ local function get_management(url, headers, callback, settings)
     chunks = {}
     callback((tonumber(error_code) or 0) ~= 0, response.code, response.headers or {}, body, oversized)
   end)
-  transfer:Get(url, headers)
+  if method == "POST" then
+    transfer:Post(url, encoded, headers)
+  elseif method == "PUT" then
+    transfer:Put(url, encoded, headers)
+  elseif method == "DELETE" then
+    transfer:Delete(url, headers)
+  else
+    transfer:Get(url, headers)
+  end
   return transfer
 end
 
@@ -108,7 +116,7 @@ function Transport:request(method, url, body, headers, callback, management)
           end
         end
         done(nil, { category = category, code = code, retry_after = retry })
-      elseif method == "PUT" and (data == nil or data == "") then
+      elseif method ~= "GET" and (data == nil or data == "") then
         done({})
       elseif type(parsed) ~= "table" then
         done(nil, { category = "malformed_response", code = code })
@@ -121,7 +129,7 @@ function Transport:request(method, url, body, headers, callback, management)
     if management then
       headers["Cache-Control"] = "no-cache, no-store"
       settings.fail_on_error = false
-      transfer = get_management(url, headers, response, settings)
+      transfer = private_request(method, url, encoded, headers, response, settings)
     else
       transfer = urlDo(method, url, encoded, headers, function(network_error, code, response_headers, data)
         response(network_error, code, response_headers, data)
@@ -179,6 +187,29 @@ function Transport:management(token, id, kind, callback)
   return self:request("GET", self.config.api_url .. "/devices/" .. segment(id) .. suffix, nil, {
     Authorization = "Bearer " .. token,
     ["X-Api-Key"] = self.config.api_key,
+  }, callback, true)
+end
+
+function Transport:keypad(token, id, operation, data, callback)
+  local device_path = "/devices/" .. segment(id)
+  local notification_path = "/notifications?deviceId=" .. segment(id)
+  local method, path = "GET", device_path .. "/storage/accesscode"
+  if operation == "identity" then
+    path = "/users/@me"
+  elseif operation == "notifications" then
+    path = notification_path
+  elseif operation == "rename_notification" then
+    method, path = "PUT", notification_path
+  elseif operation == "delete_notification" then
+    method, path, data = "DELETE", "/notifications/" .. segment(data.notificationId), nil
+  elseif operation ~= "users" then
+    assert(operation == "addaccesscode" or operation == "updateaccesscode" or operation == "deleteaccesscode")
+    method, path, data = "POST", device_path .. "/commands", { name = operation, data = data }
+  end
+  return self:request(method, self.config.api_url .. path, data, {
+    Authorization = "Bearer " .. token,
+    ["X-Api-Key"] = self.config.api_key,
+    ["Content-Type"] = "application/json",
   }, callback, true)
 end
 

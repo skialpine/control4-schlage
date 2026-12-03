@@ -295,12 +295,18 @@ function Client:read_management(id, kind, callback)
   }
 end
 
-function Client:lock_users(id, show_pins, callback)
+function Client:lock_users(id, show_pins, callback, revision)
   return self:read_management(id, "users", function(records, err)
     if not records then
       return callback(nil, err)
     end
-    callback(Management.users(records, show_pins))
+    local users, failure = Management.users(records, show_pins)
+    if users and show_pins and revision then
+      for index, record in ipairs(records) do
+        users[index].revision = revision(record)
+      end
+    end
+    callback(users, failure)
   end)
 end
 

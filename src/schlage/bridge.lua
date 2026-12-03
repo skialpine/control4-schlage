@@ -103,7 +103,7 @@ function Bridge:read_management(binding, child, params)
     not subscription
     or subscription.binding ~= binding
     or subscription.nonce ~= params.NONCE
-    or (kind ~= "history" and kind ~= "users" and kind ~= "users_probe")
+    or (kind ~= "history" and kind ~= "users" and kind ~= "users_probe" and kind ~= "keypad")
     or type(request) ~= "string"
     or request == ""
     or #request > 100
@@ -132,6 +132,17 @@ function Bridge:read_management(binding, child, params)
       JSON = JSON:encode(rows and { rows = JSON:newArray(rows) } or { error = redact.category(err and err.category) }),
     })
   end
+  local function current(require_online)
+    local selected = self.registry:device_for_binding(binding)
+    return self.alive
+      and self.registry.scope == scope
+      and self.children[child] == subscription
+      and self:is_bound(binding, child)
+      and selected
+      and selected.id == id
+      and selected.supported
+      and (not require_online or (self.fresh and selected.connected and selected.code_length == device.code_length))
+  end
   if not scope or not device or not device.supported or not self.on_management_read then
     respond(nil, { category = "management_unavailable" })
     return
@@ -139,6 +150,9 @@ function Bridge:read_management(binding, child, params)
   subscription.management = subscription.management or {}
   local slot = kind == "users_probe" and "users" or kind
   local previous = subscription.management[slot]
+  if kind == "keypad" and previous then
+    return respond(nil, { category = "keypad_busy" })
+  end
   if kind == "users_probe" and previous and previous.kind == "users" then
     return
   end
@@ -147,12 +161,27 @@ function Bridge:read_management(binding, child, params)
   if previous and previous.handle then
     previous.handle.cancel()
   end
-  pending.handle = self.on_management_read(id, kind, function(rows, err)
+  local function complete(rows, err)
     if subscription.management[slot] == pending then
       subscription.management[slot] = nil
       respond(rows, err)
     end
-  end)
+  end
+  if kind == "keypad" then
+    if not self.on_keypad_change or not device.connected or not self.fresh then
+      return complete(nil, { category = "management_unavailable" })
+    end
+    if type(params.JSON) ~= "string" or #params.JSON > 512 then
+      return complete(nil, { category = "invalid_change" })
+    end
+    local ok, change = pcall(JSON.decode, JSON, params.JSON)
+    if not ok then
+      return complete(nil, { category = "invalid_change" })
+    end
+    pending.handle = self.on_keypad_change(device, change, current, complete)
+  else
+    pending.handle = self.on_management_read(id, kind, complete)
+  end
 end
 
 function Bridge:publish(binding, device, id)
@@ -174,6 +203,7 @@ function Bridge:publish(binding, device, id)
       snapshot[key] = device[key]
     end
     snapshot.online = device.supported and device.connected and self.fresh == true
+    snapshot.keypad = device.supported
     snapshot.updated_at = self.observed[id]
   end
   local outcome = self.outcomes[id]

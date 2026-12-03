@@ -100,6 +100,38 @@ bridge:ingest("account-first", { unsupported })
 read(a, left, "rebound", "users", "unsupported")
 T.eq("unsupported locks get an immediate reply", JSON:decode(sent[3].params.JSON).error, "management_unavailable")
 
+T.section("Keypad mutations derive the current target from the binding")
+bridge:ingest("account-first", { lock("first"), lock("second") })
+subscribe(a, left, "keypad-left")
+local started, complete = 0, nil
+bridge.on_keypad_change = function(device, request, current, callback)
+  started = started + 1
+  T.eq("mutation resolves the left physical lock", device.id, "first")
+  T.eq("only the scoped mutation receives the submitted PIN", request.pin, "0084")
+  T.truthy("the routed request is current", current())
+  complete = callback
+  return { cancel = function() end }
+end
+local function mutate(binding, child, nonce, request)
+  bridge:request(binding, "MANAGEMENT_READ", {
+    CHILD = tostring(child),
+    NONCE = nonce,
+    KIND = "keypad",
+    REQUEST = request,
+    JSON = '{"action":"add","name":"Guest","pin":"0084"}',
+  })
+end
+mutate(a, right, "keypad-left", "wrong")
+T.eq("a different child cannot mutate the lock", started, 0)
+mutate(a, left, "keypad-left", "valid")
+mutate(a, left, "keypad-left", "duplicate")
+T.eq("only one mutation reaches the backend", started, 1)
+T.eq("duplicate submission is refused", JSON:decode(sent[#sent].params.JSON).error, "keypad_busy")
+subscribe(a, left, "rotated")
+local before = #sent
+complete({ { pin = "0084" } })
+T.eq("late mutation results cannot publish PINs after rebinding", #sent, before)
+
 T.section("Companions only accept their current matching reply")
 local provider, nonce, replies, outgoing = account_id, 0, {}, {}
 local clock = F.virtualClock()

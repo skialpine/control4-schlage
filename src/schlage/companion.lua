@@ -50,33 +50,36 @@ function Companion:cancel_management(settle)
   for _, pending in pairs(requests) do
     pending.timer.cancel()
     if settle and pending.kind ~= "users_probe" then
-      pending.callback(nil, "management_unavailable")
+      pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
     end
   end
 end
 
-function Companion:read_management(kind, callback)
+function Companion:read_management(kind, callback, change)
   if not self.subscription or not self.account or self.account == 0 or self.account ~= self.provider() then
     return callback(nil, "management_unavailable")
   end
   local slot = kind == "users_probe" and "users" or kind
   local previous = self.management[slot]
   if previous then
+    if kind == "keypad" then
+      return callback(nil, "keypad_busy")
+    end
     if kind == "users_probe" then
       return
     end
     previous.timer.cancel()
   end
   local request = self.nonce()
-  local timer = self.schedule(45, function()
+  local timer = self.schedule(kind == "keypad" and 70 or 45, function()
     local pending = self.management[slot]
     if pending and pending.request == request then
       self.management[slot] = nil
-      callback(nil, "transport_error")
+      callback(nil, kind == "keypad" and "keypad_unconfirmed" or "transport_error")
     end
   end)
   self.management[slot] = { kind = kind, request = request, callback = callback, timer = timer }
-  self.send_management(self.subscription, kind, request)
+  self.send_management(self.subscription, kind, request, change)
 end
 
 function Companion:take_management(source, nonce, kind, request, data)
@@ -140,6 +143,7 @@ function Companion:take(source, nonce, data)
   }
   -- Copy an allowlist even when the sender is another project driver.
   local state = {
+    keypad = data.keypad == true,
     online = data.online == true,
     bolt = self.state.bolt or "unknown",
     fault = self.state.fault == true,

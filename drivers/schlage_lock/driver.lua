@@ -75,13 +75,13 @@ local retryable_management_errors = {
   transport_error = true,
 }
 
-local function read_management(kind, callback)
+local function read_management(kind, callback, change)
   companion:read_management(kind, function(rows, err)
     if (kind == "users" or kind == "users_probe") and retryable_management_errors[err] then
       management_online = false
     end
     callback(rows, err)
-  end)
+  end, change)
 end
 
 local function present(state)
@@ -118,6 +118,7 @@ local function present(state)
   publish_lock_status(state)
   if management and companion then
     local changed = management:identity(companion.identity.id, companion.identity.scope)
+    management:can_write(state.online and state.keypad)
     if not state.online then
       if management_online then
         management:users(nil, false)
@@ -205,13 +206,14 @@ function OnDriverLateInit()
     send = function(nonce)
       C4:SendToProxy(Registry.INPUT, "REFRESH_STATE", { CHILD = tostring(C4:GetDeviceID()), NONCE = nonce }, "NOTIFY")
     end,
-    send_management = function(nonce, kind, request)
-      C4:SendToProxy(Registry.INPUT, "MANAGEMENT_READ", {
-        CHILD = tostring(C4:GetDeviceID()),
-        NONCE = nonce,
-        KIND = kind,
-        REQUEST = request,
-      }, "NOTIFY")
+    send_management = function(nonce, kind, request, change)
+      local params = { CHILD = tostring(C4:GetDeviceID()), NONCE = nonce, KIND = kind, REQUEST = request }
+      if change then
+        params.JSON = JSON:encode(change)
+        SendSecretToDevice(provider(), "SCHLAGE_KEYPAD_CHANGE", params)
+      else
+        C4:SendToProxy(Registry.INPUT, "MANAGEMENT_READ", params, "NOTIFY")
+      end
     end,
     schedule = function(seconds, callback)
       local timer = C4:SetTimer(seconds * 1000, callback)
@@ -232,7 +234,7 @@ function OnDriverLateInit()
     end,
   })
   management = LockManagement.new(read_management, function(command, payload)
-    if command == "USERS" then
+    if command == "USERS" or command == "USER_ADDED" or command == "USER_CHANGED" or command == "USER_DELETED" then
       SendSecretToProxy(5001, command, payload, "NOTIFY")
     else
       C4:SendToProxy(5001, command, payload, "NOTIFY")
@@ -435,11 +437,12 @@ function OnPropertyChanged(property)
   end
 end
 
-function ReceivedFromProxy(binding, command)
+function ReceivedFromProxy(binding, command, params)
+  DEBUGPRINT, DEBUG_RFN = false, false
   if binding ~= 5001 then
     return
   end
-  if management and management:handle(command) then
+  if management and management:handle(command, params) then
     return
   end
   if command == "LOCK" or command == "UNLOCK" or command == "TOGGLE" then

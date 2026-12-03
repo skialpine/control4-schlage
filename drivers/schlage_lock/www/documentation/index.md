@@ -30,13 +30,25 @@ Schlage Lock's **Lock State** output. Choose **Manage Lock → History** to see
 recent activity reported by Schlage. History depends on Schlage cloud access.
 
 **Users** shows each code's name, enabled status, and current PIN when Schlage
-returns it. The driver fetches the PINs each time the list is requested. Anyone
-who can open that lock's **Users** screen can see its PINs. If the list is
-missing, check **User Codes Status** on the companion's **Properties** tab and
-run **Actions → Refresh State** before reopening **Manage Lock**. Navigator may
-show an **Add** button in this read-only view. Use Schlage Home to add, edit, or
-delete codes and to verify their actual access schedules. Navigator shows
-**Always** as its default schedule label in this view.
+returns it. Anyone who can open this screen can see its PINs. Reopen **Manage
+Lock** to fetch the current list. If the list is missing, check **User Codes
+Status** in the Schlage Lock's **Properties** and run **Actions → Refresh
+State**.
+
+Use **+** to add a user, or open an existing user to rename it, change its PIN,
+turn the code on or off, or delete it. Use four to eight digits, or the
+configured length if your lock requires one. A PIN already assigned to another
+user on the same lock is rejected, even if that user's code is disabled. An edit
+with an empty PIN keeps the current PIN.
+
+Changes require an online lock and an account with permission to manage codes.
+If Control4 reports a failure, open **History** to see the reason. If the change
+could not be confirmed, check Schlage Home before trying again.
+
+Use Schlage Home to view or change schedules and use notifications. Navigator
+displays **Always** as its default label even for a code with a schedule. The
+driver preserves the existing schedule and notification preference during an
+edit. Schedule controls in Control4 do not change Schlage's schedule.
 
 ## Check status and troubleshoot
 

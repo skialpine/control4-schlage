@@ -12,6 +12,7 @@ local SRP = require("schlage.cognito_srp")
 local bindings = require("lib.bindings")
 local Bridge = require("schlage.bridge")
 local Poller = require("schlage.poller")
+local Keypad = require("schlage.keypad")
 local Commands = require("schlage.commands")
 local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
@@ -24,7 +25,8 @@ local LockName = require("schlage.lock_name")
 local PushNotifications = require("schlage.push_notifications")
 local crypto = require("crypto")
 local bytes = require("crypto.utils").bytes
-local account, client, log_timer, bridge, poller, commands, updater, update_settings
+local account, client, log_timer, bridge, poller, commands, updater, update_settings, keypad
+local keypad_fences = {}
 local battery_alert, battery_push, latest_battery_alert
 local presentation_ready = false
 local setup = Setup.new(function()
@@ -266,6 +268,10 @@ function OnDriverInit()
     updater:stop()
   end
   updater, update_settings = nil, nil
+  if keypad then
+    keypad:destroy()
+    keypad = nil
+  end
   if bridge then
     bridge.children = {}
   end
@@ -562,11 +568,21 @@ function OnDriverLateInit()
       log:info("Schlage command %d %s: %s at %d ms %s", sequence, action, phase, elapsed, detail)
     end,
   })
+  keypad = Keypad.new(account, transport, schedule, function()
+    return poller:can_request()
+  end, function(failure)
+    poller:cooldown(failure)
+  end, keypad_fences)
+  bridge.on_keypad_change = function(device, change, current, callback)
+    return keypad:change(device, change, current, callback)
+  end
   bridge.on_management_read = function(id, kind, callback)
     if kind == "history" then
       return client:lock_history(id, callback)
     end
-    return client:lock_users(id, kind == "users", callback)
+    return client:lock_users(id, kind == "users", callback, function(record)
+      return keypad:revision(id, record)
+    end)
   end
   bridge.on_command = function(id, action)
     commands:request(id, action)
@@ -634,6 +650,14 @@ function ExecuteCommand(command, params)
   Transport.quiet()
   if command == "LUA_ACTION" then
     command = params and params.ACTION
+  end
+  if command == "SCHLAGE_KEYPAD_CHANGE" then
+    local child = params and tonumber(params.CHILD)
+    local subscription = bridge and child and bridge.children[child]
+    if subscription and params.KIND == "keypad" then
+      bridge:request(subscription.binding, "MANAGEMENT_READ", params)
+    end
+    return
   end
   if update_settings and update_settings:execute(command, params) then
     if command == "SET_UPDATE_SETTING" and updater then
@@ -743,6 +767,10 @@ function OnDriverDestroyed()
   end
   if poller then
     poller:stop()
+  end
+  if keypad then
+    keypad:destroy()
+    keypad = nil
   end
   if bridge then
     bridge:destroy()

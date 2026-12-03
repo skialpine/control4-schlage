@@ -76,7 +76,7 @@ local function epoch(value)
   return days * 86400 + h * 3600 + min * 60 + sec + (tonumber(fraction) or 0) - offset
 end
 
-local function reported_pin(record)
+function Management.reported_pin(record)
   local code, length = record.accessCode, record.accessCodeLength
   if type(code) == "number" then
     if code < 0 or code > 99999999 or code % 1 ~= 0 then
@@ -105,6 +105,9 @@ end
 function Management.users(records, show_pins)
   local users, seen = {}, {}
   for _, record in ipairs(records) do
+    if type(record) ~= "table" then
+      return nil, { category = "malformed_response" }
+    end
     local id, name, disabled = record.accesscodeId, record.friendlyName, record.disabled
     if
       type(id) ~= "string"
@@ -121,7 +124,7 @@ function Management.users(records, show_pins)
       id = id,
       name = name,
       enabled = disabled ~= true and disabled ~= 1,
-      pin = show_pins and reported_pin(record) or nil,
+      pin = show_pins and Management.reported_pin(record) or nil,
     }
   end
   return users
