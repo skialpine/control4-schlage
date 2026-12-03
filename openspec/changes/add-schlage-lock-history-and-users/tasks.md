@@ -18,6 +18,7 @@
 - [x] 3.1 Implement scoped add, edit, enable, disable, and delete operations with model-appropriate PIN validation. Verify leading zeros, per-lock duplicate PIN rejection without a write (including inactive codes and edits that keep their own PIN), targeted record updates, schedule and notification preservation, and rejection when settings cannot be preserved.
 - [x] 3.2 Connect Navigator mutation handlers to bounded readback and explicit outcomes. Verify duplicate submissions, outside edits, authorization loss, rate limiting, ambiguous writes, and late responses. Verify sanitized Control4 app refusal entries in History, the confirmation from fresh PIN readback, discarding obsolete results on identity change, and the absence of mutation replay or leakage to logs and persisted state.
 - [ ] 3.3 Document the supported keypad operations and test them end to end with a temporary code on the BE499WB. Verify that keypad access follows the enabled state, existing settings survive edit, and the temporary code is removed after testing.
+  The installer verified adding a temporary user, renaming it with the same PIN, changing the PIN, disabling and re-enabling keypad access, and deleting the user on an Encode Plus. Control4 and Schlage Home agreed. Live preservation of an existing schedule and use-notification preference still needs verification.
 
 ## 4. Integration verification
 
