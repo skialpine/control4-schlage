@@ -7,13 +7,11 @@ stable release is version **2026110608**. Control and state feedback have passed
 user testing on the combinations below. It uses Schlage's cloud; there is no
 local Wi-Fi control or Home Assistant runtime dependency.
 
-Prerelease **2026111601** updates the shared template to v0.9.109 and adds a
-build check for documentation list spacing. It includes the startup recovery and
-sorted Composer conditions from 2026111401. Locks continue to use one companion
-per physical lock and the existing Properties dropdowns. Saved credentials,
-selections, and Navigator connections are retained; credentials remain masked at
-Ultra. This build still needs controller testing; **2026110802** remains the
-stable release.
+Prerelease **2026120301** uses Finite Labs template v0.9.129. The Schlage
+Account package carries the lock companion and installs or updates it when the
+account starts. Each physical lock continues to use its own companion and
+existing Properties selections. Controller testing is pending. **2026110802**
+remains the stable release.
 
 If Composer shows old values after updating, try **File → Refresh** or restart
 Composer and reconnect. If settings are missing, synchronize/import the current
@@ -141,8 +139,10 @@ Clearing an entry field is not a Sign Out action.
 
 ## Companion selection and polling
 
-Install both account and lock `.c4z` files into Composer's local driver library.
-Sign in on the account and confirm successful discovery. Add a **Schlage Lock**
+The account package carries the matching lock driver and installs it on the
+controller at startup. If Composer's local library needs the lock definition,
+import the standalone `schlage_lock.c4z` through **Add or Update Driver**. Sign
+in on the account and confirm successful discovery. Add a **Schlage Lock**
 driver in each desired room for each physical lock. On that companion's
 **Properties** page, choose **Schlage Account** and then choose its physical
 lock from the **Lock** dropdown. A new companion chooses a single available
@@ -196,21 +196,21 @@ uncertain writes retain the reconciliation wait, and cloud rate limits and
 
 ## Driver updates
 
-Install the updater-enabled account and lock files once through Composer. After
-that, **Automatic Updates** defaults to **On** and **Update Channel** defaults
-to **Stable**. Choose **Prerelease** to receive published development builds.
-These two settings stay the same across installed Schlage drivers. The account
-with the lowest project ID coordinates checks after 60 seconds, then every six
-hours. A pending lock command delays starting a check.
+Import the account package through Composer for initial setup. **Automatic
+Updates** defaults to **On** and **Update Channel** defaults to **Stable**.
+Choose **Prerelease** to receive published development builds. These two
+settings stay the same across installed Schlage drivers. The account with the
+lowest project ID coordinates checks after 60 seconds, then every six hours. A
+pending lock command delays starting a check.
 
 Run **Actions → Check for Updates** for an immediate check, even with automatic
 checking Off. Properties timestamps use the controller local time and time zone.
 **Update Status** and **Last Update Check** provide lasting feedback; the manual
-action also prints to Lua with logging Off. The updater downloads only installed
-Schlage packages, installs companions first and its own account package last,
-and leaves credentials and lock selections in controller persistence. A driver
-update can interrupt a current readback, and expired command intents are never
-resumed after reload.
+action also prints to Lua with logging Off. The updater downloads the account
+package. After the account reloads, the shared installer updates existing
+companions using the copy bundled inside it. Credentials and lock selections
+stay in controller persistence. A driver update can interrupt a current
+readback, and expired command intents are never resumed after reload.
 
 Updates come from published releases of
 [skialpine/control4-schlage](https://github.com/skialpine/control4-schlage), not

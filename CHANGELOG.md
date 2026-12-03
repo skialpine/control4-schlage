@@ -18,6 +18,15 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## v2026120301-beta.1 - 2026-12-03
+
+### Changed
+
+- Update the Finite Labs template to v0.9.129.
+- Bundle Schlage Lock inside the Schlage Account package. After the account
+  reloads, it installs or updates the bundled companion on the controller.
+- Keep a standalone Schlage Lock package for Composer imports.
+
 ## v2026111601-beta.1 - 2026-11-16
 
 ### Changed

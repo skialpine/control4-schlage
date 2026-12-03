@@ -5,6 +5,7 @@ local filenames = require("lib.driver-filenames")
 local Updates = {}
 Updates.__index = Updates
 Updates.REPOSITORY = "skialpine/control4-schlage"
+local ACCOUNT_DRIVER = "schlage_account.c4z"
 local defaults = { ["Automatic Updates"] = "On", ["Update Channel"] = "Stable" }
 local allowed = {
   ["Automatic Updates"] = { On = true, Off = true },
@@ -13,37 +14,13 @@ local allowed = {
 
 function Updates.coordinator()
   local first
-  for id in pairs(C4:GetDevicesByC4iName("schlage_account.c4z") or {}) do
+  for id in pairs(C4:GetDevicesByC4iName(ACCOUNT_DRIVER) or {}) do
     id = tonumber(id)
     if id and (not first or id < first) then
       first = id
     end
   end
   return first
-end
-
-function Updates.release_updater()
-  local worker = setmetatable({}, { __index = GitHub })
-  function worker:downloadOutdatedDrivers(...)
-    return GitHub.downloadOutdatedDrivers(self, ...):next(function(names)
-      -- Some controller versions lack GetDriverFileName. Keep our account last
-      -- even when the template cannot identify the running file itself.
-      table.sort(names, function(a, b)
-        if a == b then
-          return false
-        end
-        if a == "schlage_account.c4z" then
-          return false
-        end
-        if b == "schlage_account.c4z" then
-          return true
-        end
-        return a < b
-      end)
-      return names
-    end)
-  end
-  return worker
 end
 
 function Updates.settings(options)
@@ -110,8 +87,7 @@ end
 
 function Updates.new(options)
   return setmetatable({
-    github = options.github or Updates.release_updater(),
-    filenames = options.filenames or filenames,
+    github = options.github or GitHub,
     schedule = options.schedule,
     setting = options.setting,
     busy = options.busy or function()
@@ -242,7 +218,7 @@ function Updates:check(manual)
   end
   local ok = pcall(function()
     self.github
-      :updateAll(Updates.REPOSITORY, self.filenames, self.setting("Update Channel") == "Prerelease", false)
+      :updateAll(Updates.REPOSITORY, { ACCOUNT_DRIVER }, self.setting("Update Channel") == "Prerelease", false)
       :next(function(result)
         finish(true, result)
       end, function(err)

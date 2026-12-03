@@ -1,7 +1,7 @@
 {
   "template": {
-    "tag": "v0.9.109",
-    "commit": "a8101b444d79e4e4c238fabd81d2c3c18935f8c7"
+    "tag": "v0.9.129",
+    "commit": "462f91e89f86f3428974a97622469f9720081578"
   },
   "pycognito": {
     "commit": "6b8de182c6918de133f452af30e87e3d8aecc20e",

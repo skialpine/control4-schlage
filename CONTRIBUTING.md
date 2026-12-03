@@ -86,6 +86,10 @@ then pull the change in with `copier update`.
   Markdown
 - `docs.py`: documentation generation (Markdown -> HTML -> PDF, plus README) and
   the Markdown formatting `make fmt` runs
+- `globals.py`: the `make check` step that fails when a build reads a global an
+  `#ifdef`/`#ifndef` branch took away, such as a `local function` inside
+  `--#ifndef DRIVERCENTRAL` that shared code calls. The tests load the source
+  with every branch in, so they can't see it.
 - `package.py`: packaging helpers (driver.xml stamping, zip bundling)
 - `deps.py`: build preflight, checks the `.venv` against `requirements.txt`
 - `gen-squishy.lua`: auto-generates squishy files from driver.c4zproj
@@ -100,7 +104,8 @@ then pull the change in with `copier update`.
 - `.gitignore`, `LICENSE`, `CONTRIBUTING.md`
 - `requirements.txt`, the build-time Python dependency list
 - `test/testlib.lua`, `test/c4_fixtures.lua`, `test/c4_shim.lua`,
-  `test/run_test.sh`, and the `test/test_*.lua` suites covering shared code
+  `test/run_test.sh`, `test/driver_restores_probe.lua`, and the
+  `test/test_*.lua` suites covering shared code
 - `.copier-answers.yml`, which Copier maintains; never edit it by hand
 
 ### What's Driver-Specific (Yours to Edit)
@@ -197,7 +202,7 @@ make test          # Run the Lua test suite (test/test_*.lua) and tools/test_*.p
 make support-code  # Print today's Support Code (see The Support Code)
 make dc-release    # Download the newest release's DriverCentral upload (TAG=v... for another)
 make fmt           # Format all code (Lua, Python, Markdown)
-make check         # Assert formatting, docs list spacing, build secrets and conditional sort_order, as CI does
+make check         # Assert formatting, docs list spacing, per-build globals, build secrets and conditional sort_order, as CI does
 make clean         # Remove build artifacts and dist/ (including driverpackager)
 make clean-all     # Remove everything (build artifacts, dist, deps, venv)
 ```
@@ -252,8 +257,8 @@ tab.
 
 While `description.md` still has `FACTS-STRIP-URL` for the facts strip,
 `description.html` leaves the strip out and the build prints a warning. Upload
-`banners/facts-strip-2400x136.png` through DriverCentral's description editor
-and put the URL it gives in its place.
+`banners/facts-strip-1200x68.png` through DriverCentral's description editor and
+put the URL it gives in its place.
 
 Step 1 rewrites tracked files in place. Formatting covers `tools/*.py`, all Lua
 under `drivers/`, `src/`, `test/`, `tools/` and `vendor/`, and every Markdown
@@ -270,10 +275,15 @@ and the tree is clean (`verify-clean`).
 
 ### Distributions
 
-The shared template supports two distributions: `drivercentral`, which defines
-`DRIVERCENTRAL`, and `oss`, which defines `OSS`. This project selects only `oss`
-through `Makefile.local`. The optional DriverCentral facilities described below
-are shared-template reference material and are not enabled for this driver.
+A repo builds two distributions by default, each its own set of `.c4z` files
+with code paths selected by `#ifdef` directives: `drivercentral`, which defines
+`DRIVERCENTRAL`, and `oss`, which defines `OSS`. A repo that doesn't ship to
+DriverCentral sets `DISTRIBUTIONS := oss` in `Makefile.local`, which
+`copier update` never touches. That is the one supported narrowing: the build
+then makes only `oss`, with no DriverCentral listing and nothing under
+`dist/drivercentral`, so CI uploads only the `oss` artifact. `oss` can't be
+dropped, since releases are built from it, and a build whose `DISTRIBUTIONS`
+leaves it out stops with an error.
 
 The DriverCentral build reports to DriverCentral as the product named by the
 `dc_pid` answer in `.copier-answers.yml`. It is 0 until the product exists in
@@ -358,6 +368,9 @@ runs `fn` with `print` collected and returns `ok, err, output`, and
   so a test plays minutes of timers at once and in a fixed order. Drive it with
   `run(ms)` and `at(ms, fn)`, read `now()` and `errors` (what a timer or promise
   callback threw), then `restore()`.
+- `F.repoRoot()` is the repo's root. `F.seedProperties(xml)` sets `Properties`
+  to each default a `driver.xml` declares, and `F.answerConfig(xml)` answers the
+  version reads from it, so a driver loads as it does on a controller.
 
 ### Persisted values
 
@@ -373,6 +386,17 @@ made before it, `C4:ProcessTimers` each one 50 ms old by its clock, and
 into the driver itself calls `ShimPersistLand()` where one call ends and the
 next begins, such as before a reload, and before it reads what was stored. A
 suite that needs a write read back at once calls `ShimPersistLater(false)`.
+
+### Timers and HTTP
+
+`ShimFireTimers()` fires every pending timer at once, whatever its delay. Given
+`SetTimer` names, as in `ShimFireTimers("UpdateCheck")`, it fires only those, so
+an hour-long timer such as the Support Code's stays armed and the checks after
+it still see trace output.
+
+`C4:url()` starts a transfer that never answers, as to a host that is not there,
+and the driver's model and version read as `Example Driver` and `1`, so a
+request's User-Agent builds. A suite that needs an answer replaces `C4.url`.
 
 ### Driver-local test support
 
@@ -393,6 +417,20 @@ it. Neither runner needs telling about them: `make test` collects only
 resolves on its own.
 
 Promote either one into the template only once a second driver needs it.
+
+### Library restores
+
+A library that keeps saved state names, in its `RESTORE` field, the restore a
+driver owes it and the init that restore belongs in. `lib.values` and
+`lib.bindings` want `restoreValues()` and `restoreBindings()` in `OnDriverInit`,
+and `lib.events` wants `restoreEvents()` in `OnDriverLateInit`.
+
+`test/test_driver_restores.lua` holds every driver to them. For each
+`drivers/*/driver.lua`, `test/driver_restores_probe.lua` loads the OSS build in
+a fresh process and runs `OnDriverInit`, then `OnDriverLateInit`. A driver fails
+when its code loads one of these libraries and doesn't call its restore in that
+init. A driver that loads none owes none. A new library that keeps saved state
+declares its own `RESTORE`, and the test covers it with no list to update.
 
 ### Tools tests
 

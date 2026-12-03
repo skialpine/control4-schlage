@@ -48,16 +48,10 @@ end
 function Programming:start()
   repairNamespace(self.events, "getEvents", "_saveEvents")
   repairNamespace(self.conditions, "getConditionals", "_saveConditionals")
-  -- Restore this namespace without deleting hundreds of unrelated event IDs.
-  local saved = self.events:getEvents()[namespace]
-  for _, event in pairs(type(saved) == "table" and saved or {}) do
-    if type(event) == "table" and event.eventId ~= nil and event.name ~= nil and event.description ~= nil then
-      C4:AddEvent(event.eventId, event.name, event.description)
-    end
-  end
   for _, item in ipairs(definitions) do
     self.events:getOrAddEvent(namespace, item[1], item[2], "NAME " .. item[2])
   end
+  self.events:restoreEvents()
   for _, item in ipairs({
     {
       "online",

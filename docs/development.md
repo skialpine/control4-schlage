@@ -3,8 +3,8 @@
 The project was originally scaffolded from Finite Labs template v0.9.74, commit
 `4aabee67ddc8ac71602e6d6367b41794e831f022`, using Copier 9.11.3 with
 `vendor_modules="bitn crypto"`, OSS documentation, and cloud diagnostics off.
-The current pin is **v0.9.109**, commit
-`a8101b444d79e4e4c238fabd81d2c3c18935f8c7`, updated with Copier 9.19.1.
+The current pin is **v0.9.129**, commit
+`462f91e89f86f3428974a97622469f9720081578`, updated with Copier 9.19.1.
 The published GitHub repository is `skialpine/control4-schlage`.
 
 The shared logger enables raw Control4 dumps at Ultra with Print, and shared
@@ -17,14 +17,19 @@ the logger fills it after LateInit. Driver and HTTP policy tests cover Ultra,
 mode changes, startup timing, and sentinel secrets. Run driver tests against
 bundled scripts as well as source when updating the template.
 
-Companion programming restores only its own namespace. It removes non-table
-records before shared upsert helpers traverse them, skips incomplete declarations,
-and lets the helpers rebuild known entries without changing valid IDs. It never
-calls the global event restore that deletes unrelated IDs.
+Schlage upserts its known events before running the template's event restore
+hook during LateInit. This repairs incomplete declarations under their saved
+IDs before the restore runs. The template restores persisted events and clears
+unused dynamic event IDs on that driver instance.
 
-`Makefile.local` overrides the template's unconditional DriverCentral listing
-recipe with a no-op because only the OSS distribution is built here. The Build
-workflow likewise uploads OSS artifacts only and passes no service credentials.
+Copier's `embedded_drivers` answer packages the lock inside the account.
+The shared GitHub updater fetches the account archive, and the account calls
+the shared installer in LateInit to install the carried lock archive. The
+standalone lock archive is also built for Composer imports.
+
+`Makefile.local` selects the OSS distribution. The shared build skips the
+DriverCentral listing for OSS-only projects. CI uploads OSS artifacts and passes
+no service credentials.
 
 The v0.9.109 build checks list spacing in preprocessed documentation. Keep
 that check enabled for the OSS build. The new shared companion setup helper is
