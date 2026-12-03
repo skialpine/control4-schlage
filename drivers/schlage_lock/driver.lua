@@ -9,8 +9,9 @@ local log = require("lib.logging")
 local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
 local Programming = require("schlage.programming")
+local LockManagement = require("schlage.lock_management")
 local companion, log_timer, selection, updating_selection, update_settings, programming
-local proxy_status, proxy_identity
+local proxy_status, proxy_identity, management, management_online
 
 local function publish_lock_status(state)
   local status = state.bolt == "jammed" and "fault" or (state.bolt or "unknown")
@@ -67,6 +68,22 @@ local function provider()
   return tonumber(C4:GetBoundProviderDevice(C4:GetDeviceID(), Registry.INPUT)) or 0
 end
 
+local retryable_management_errors = {
+  backoff = true,
+  rate_limited = true,
+  transient_error = true,
+  transport_error = true,
+}
+
+local function read_management(kind, callback, change)
+  companion:read_management(kind, function(rows, err)
+    if (kind == "users" or kind == "users_probe") and retryable_management_errors[err] then
+      management_online = false
+    end
+    callback(rows, err)
+  end, change)
+end
+
 local function present(state)
   if programming then
     programming:update(state, companion and companion.identity)
@@ -99,6 +116,21 @@ local function present(state)
   C4:SetVariable("REQUESTED_ACTION", state.intent or "")
   C4:SendToProxy(5001, "ONLINE_CHANGED", { STATE = state.online == true }, "NOTIFY")
   publish_lock_status(state)
+  if management and companion then
+    local changed = management:identity(companion.identity.id, companion.identity.scope)
+    management:can_write(state.online and state.keypad)
+    if not state.online then
+      if management_online then
+        management:users(nil, false)
+      end
+      management_online = false
+    elseif not management_online or changed then
+      management_online = true
+      read_management("users_probe", function(rows)
+        management:users(rows, false)
+      end)
+    end
+  end
 end
 
 local function intent(action)
@@ -127,7 +159,10 @@ local function intent(action)
 end
 
 function OnDriverInit()
-  proxy_status, proxy_identity = nil, nil
+  if companion then
+    companion:cancel_management()
+  end
+  proxy_status, proxy_identity, management, management_online = nil, nil, nil, nil
   update_settings = nil
   programming = nil
   if selection then
@@ -171,6 +206,23 @@ function OnDriverLateInit()
     send = function(nonce)
       C4:SendToProxy(Registry.INPUT, "REFRESH_STATE", { CHILD = tostring(C4:GetDeviceID()), NONCE = nonce }, "NOTIFY")
     end,
+    send_management = function(nonce, kind, request, change)
+      local params = { CHILD = tostring(C4:GetDeviceID()), NONCE = nonce, KIND = kind, REQUEST = request }
+      if change then
+        params.JSON = JSON:encode(change)
+        SendSecretToDevice(provider(), "SCHLAGE_KEYPAD_CHANGE", params)
+      else
+        C4:SendToProxy(Registry.INPUT, "MANAGEMENT_READ", params, "NOTIFY")
+      end
+    end,
+    schedule = function(seconds, callback)
+      local timer = C4:SetTimer(seconds * 1000, callback)
+      return {
+        cancel = function()
+          timer:Cancel()
+        end,
+      }
+    end,
     on_state = present,
     accepts = function(data)
       return not selection or (selection.account == provider() and selection:accepts(data))
@@ -181,6 +233,28 @@ function OnDriverLateInit()
       end
     end,
   })
+  management = LockManagement.new(read_management, function(command, payload)
+    if command == "USERS" or command == "USER_ADDED" or command == "USER_CHANGED" or command == "USER_DELETED" then
+      SendSecretToProxy(5001, command, payload, "NOTIFY")
+    else
+      C4:SendToProxy(5001, command, payload, "NOTIFY")
+    end
+  end, function()
+    return companion and companion.state.online
+  end, function(status)
+    C4:UpdateProperty("User Codes Status", status)
+  end)
+  -- Lock proxy capabilities persist across upgrades. Start with History and
+  -- enable the read-only Users list once the account confirms it is available.
+  for name, value in pairs({
+    has_internal_history = "True",
+    max_users = "0",
+    can_add_remove_user = "False",
+    can_edit_user = "False",
+    can_edit_user_pin = "False",
+  }) do
+    C4:SendToProxy(5001, "CAPABILITY_CHANGED", { NAME = name, VALUE = value }, "NOTIFY")
+  end
   selection = Selection.new({
     store = persist,
     provider = provider,
@@ -304,6 +378,11 @@ function ExecuteCommand(command, params)
   elseif command == "SCHLAGE_ACCOUNT_RESET" and tonumber(params.SOURCE) == provider() then
     selection:refresh()
     companion:refresh()
+  elseif command == "SCHLAGE_MANAGEMENT_RESULT" then
+    local ok, value = pcall(JSON.decode, JSON, params.JSON or "")
+    if ok then
+      companion:take_management(tonumber(params.SOURCE), params.NONCE, params.KIND, params.REQUEST, value)
+    end
   elseif command == "SCHLAGE_SNAPSHOT" then
     local ok, value = pcall(JSON.decode, JSON, params.JSON or "")
     if ok then
@@ -333,6 +412,7 @@ function OnDriverDestroyed()
     log_timer = nil
   end
   if companion then
+    companion:cancel_management()
     present({ online = false })
   end
   companion = nil
@@ -357,8 +437,15 @@ function OnPropertyChanged(property)
   end
 end
 
-function ReceivedFromProxy(binding, command)
-  if binding == 5001 and (command == "LOCK" or command == "UNLOCK" or command == "TOGGLE") then
+function ReceivedFromProxy(binding, command, params)
+  DEBUGPRINT, DEBUG_RFN = false, false
+  if binding ~= 5001 then
+    return
+  end
+  if management and management:handle(command, params) then
+    return
+  end
+  if command == "LOCK" or command == "UNLOCK" or command == "TOGGLE" then
     log:info("Schlage lock proxy command received: %s", command)
     intent(command)
   end

@@ -1,10 +1,10 @@
 # Schlage Lock
 
-Add one **Schlage Lock** driver per physical lock. Use the Schlage Account's
-**Set Up Locks** tab when available, or add the driver to the desired room
-manually. For manual setup, open **Properties**, choose **Schlage Account**,
-then choose the physical **Lock**. If there is only one account, Composer
-selects it automatically.
+Add one SkiAlpine Labs **Schlage Lock** driver per physical lock. Use the
+Schlage Account's **Set Up Locks** tab when available, or add the driver to the
+desired room manually. For manual setup, open **Properties**, choose **Schlage
+Account**, then choose the physical **Lock**. If there is only one account,
+Composer selects it automatically.
 
 You can place several locks in the same room. Each physical lock can be assigned
 to one Schlage Lock driver. Check **Selection Status** to confirm the
@@ -22,6 +22,33 @@ assignment. Use **Refresh Available Locks** to reload the list, or choose
 1. Test lock and unlock on the intended door. Verify that Navigator reports the
    correct state when the bolt moves and when you operate the lock in Schlage
    Home.
+
+## History and keypad users
+
+In the Control4 app, press and hold the **Door Lock** tile you connected to the
+Schlage Lock's **Lock State** output. Choose **Manage Lock → History** to see
+recent activity reported by Schlage. History depends on Schlage cloud access.
+
+**Users** shows each code's name, enabled status, and current PIN when Schlage
+returns it. Anyone who can open this screen can see its PINs. Reopen **Manage
+Lock** to fetch the current list. If the list is missing, check **User Codes
+Status** in the Schlage Lock's **Properties** and run **Actions → Refresh
+State**.
+
+Use **+** to add a user, or open an existing user to rename it, change its PIN,
+turn the code on or off, or delete it. Use four to eight digits, or the
+configured length if your lock requires one. A PIN already assigned to another
+user on the same lock is rejected, even if that user's code is disabled. An edit
+with an empty PIN keeps the current PIN.
+
+Changes require an online lock and an account with permission to manage codes.
+If Control4 reports a failure, open **History** to see the reason. If the change
+could not be confirmed, check Schlage Home before trying again.
+
+Use Schlage Home to view or change schedules and use notifications. Navigator
+displays **Always** as its default label even for a code with a schedule. The
+driver preserves the existing schedule and notification preference during an
+edit. Schedule controls in Control4 do not change Schlage's schedule.
 
 ## Check status and troubleshoot
 
@@ -41,8 +68,7 @@ reported as locked does not tell you whether the door is closed.
 If a lock is offline or missing, check it in Schlage Home, run **Discover
 Locks** on the account, and use **Refresh Available Locks** on the companion.
 Changes made by hand or in Schlage Home can take a polling interval to appear.
-Control4 Toggle needs a known bolt position. For keypad codes and lock history,
-use the Schlage Home app.
+Control4 Toggle needs a known bolt position.
 
 ## Composer programming
 

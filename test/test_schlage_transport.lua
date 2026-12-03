@@ -5,8 +5,11 @@ local JSON = require("JSON")
 local config = require("schlage.config")
 local transport = Transport.new(config)
 local call, answer, failure
-urlDo = function(method, url, data, headers, callback, _, options)
-  call = { method = method, url = url, data = data, headers = headers, callback = callback, options = options }
+urlDo = function(method, url, data, headers, callback, context, options)
+  call = { method = method, url = url, data = data, headers = headers, options = options }
+  call.callback = function(network_error, code, response_headers, body)
+    callback(network_error, code, response_headers, body, context or {}, url)
+  end
   return {
     Cancel = function()
       call.cancelled = true
@@ -72,4 +75,59 @@ handle.cancel()
 call.callback(nil, 200, {}, "[]")
 T.eq("cancelled callback ignored", count, 0)
 T.truthy("transfer cancelled", call.cancelled)
+T.section("Keypad commands and paired notification paths use private HTTP")
+local request
+function C4:url()
+  local transfer = {}
+  function transfer:SetOptions(settings)
+    self.settings = settings
+  end
+  function transfer:OnHeaders(callback)
+    self.headers_callback = callback
+  end
+  function transfer:OnBodyChunk(callback)
+    self.chunk_callback = callback
+  end
+  function transfer:OnDone(callback)
+    self.done_callback = callback
+  end
+  local function record(method)
+    return function(self, url, encoded, headers)
+      if method == "GET" or method == "DELETE" then
+        headers, encoded = encoded, nil
+      end
+      request = { method = method, url = url, encoded = encoded, headers = headers, transfer = self }
+    end
+  end
+  transfer.Get, transfer.Post, transfer.Put, transfer.Delete =
+    record("GET"), record("POST"), record("PUT"), record("DELETE")
+  return transfer
+end
+transport:keypad("test-token", "fixture/id", "addaccesscode", { accessCode = 42, accessCodeLength = 4 }, result)
+T.eq(
+  "commands use private POST and an encoded device path",
+  { request.method, request.url },
+  { "POST", config.api_url .. "/devices/fixture%2Fid/commands" }
+)
+T.eq(
+  "the wire payload carries numeric PIN and explicit width",
+  JSON:decode(request.encoded),
+  { name = "addaccesscode", data = { accessCode = 42, accessCodeLength = 4 } }
+)
+T.eq("keypad transport disallows response caching", request.headers["Cache-Control"], "no-cache, no-store")
+request.transfer.done_callback(request.transfer, { { code = 204 } }, 0)
+T.eq("empty write acknowledgements are supported", failure, nil)
+transport:keypad("test-token", "fixture/id", "rename_notification", { notificationId = "fixture/pair" }, result)
+T.eq(
+  "rename uses a targeted notification update",
+  { request.method, request.url },
+  { "PUT", config.api_url .. "/notifications?deviceId=fixture%2Fid" }
+)
+transport:keypad("test-token", "fixture/id", "delete_notification", { notificationId = "fixture/pair" }, result)
+T.eq(
+  "notification delete encodes the notification ID",
+  { request.method, request.url },
+  { "DELETE", config.api_url .. "/notifications/fixture%2Fpair" }
+)
+T.eq("notification deletion has no request body", request.encoded, nil)
 T.finish()

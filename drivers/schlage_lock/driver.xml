@@ -1,15 +1,15 @@
 <devicedata>
   <name>Schlage Lock</name>
   <version/>
-  <manufacturer>Schlage</manufacturer>
+  <manufacturer>SkiAlpine Labs</manufacturer>
   <model>Schlage Lock</model>
   <small image_source="c4z">icons/composer_16.png</small>
   <large image_source="c4z">icons/composer_32.png</large>
-  <creator>control4-schlage contributors</creator>
+  <creator>skialpine</creator>
   <control>lua_gen</control>
   <controlmethod>ip</controlmethod>
   <driver>DriverWorks</driver>
-  <copyright>Copyright 2026 control4-schlage contributors. AGPL-3.0.</copyright>
+  <copyright>Copyright 2026 skialpine and control4-schlage contributors. AGPL-3.0. Template components copyright Finite Labs and their respective authors.</copyright>
   <created>01/01/2026 12:00:00 PM</created>
   <modified/>
   <minimum_os_version>3.4.1</minimum_os_version>
@@ -61,6 +61,7 @@
       <property><name>Lock Name</name><type>STRING</type><default/><readonly>true</readonly></property>
       <property><name>Lock Model</name><type>STRING</type><default/><readonly>true</readonly></property>
       <property><name>Bolt State</name><type>STRING</type><default>unknown</default><readonly>true</readonly></property>
+      <property><name>User Codes Status</name><type>STRING</type><default>Not retrieved</default><readonly>true</readonly></property>
       <property><name>Battery</name><type>STRING</type><default>Not provided</default><readonly>true</readonly></property>
       <property><name>Low Battery</name><type>STRING</type><default>Not provided</default><readonly>true</readonly></property>
       <property><name>Last Update</name><type>STRING</type><default>Not observed</default><readonly>true</readonly><tooltip>Controller local time of the last accepted device observation, including its time zone.</tooltip></property>
@@ -79,9 +80,14 @@
     <has_wrong_code_attempts>False</has_wrong_code_attempts><has_shutout_timer>False</has_shutout_timer>
     <has_language>False</has_language><has_volume>False</has_volume><has_one_touch_locking>False</has_one_touch_locking>
     <has_daily_schedule>False</has_daily_schedule><has_date_range_schedule>False</has_date_range_schedule>
-    <has_settings>False</has_settings><has_custom_settings>False</has_custom_settings><has_internal_history>False</has_internal_history>
+    <has_settings>False</has_settings><has_custom_settings>False</has_custom_settings><has_internal_history>True</has_internal_history>
+    <!-- The driver enables the read-only Users list after a successful cloud read. -->
+    <max_users>0</max_users>
+    <can_add_remove_user>False</can_add_remove_user>
+    <can_edit_user>False</can_edit_user>
+    <can_edit_user_pin>False</can_edit_user_pin>
   </capabilities>
-  <proxies><proxy proxybindingid="5001" primary="True" name="Schlage Lock">lock</proxy></proxies>
+  <proxies qty="1"><proxy proxybindingid="5001" primary="True" name="Schlage Lock">lock</proxy></proxies>
   <lock_settings><lock_mode>normal</lock_mode><language>English</language><one_touch_locking>false</one_touch_locking></lock_settings>
   <connections>
     <connection><id>5001</id><facing>6</facing><connectionname>Lock</connectionname><type>2</type><consumer>False</consumer><classes><class><classname>LOCK</classname></class></classes><hidden>True</hidden></connection>

@@ -12,6 +12,7 @@ local SRP = require("schlage.cognito_srp")
 local bindings = require("lib.bindings")
 local Bridge = require("schlage.bridge")
 local Poller = require("schlage.poller")
+local Keypad = require("schlage.keypad")
 local Commands = require("schlage.commands")
 local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
@@ -24,7 +25,8 @@ local LockName = require("schlage.lock_name")
 local PushNotifications = require("schlage.push_notifications")
 local crypto = require("crypto")
 local bytes = require("crypto.utils").bytes
-local account, client, log_timer, bridge, poller, commands, updater, update_settings
+local account, client, log_timer, bridge, poller, commands, updater, update_settings, keypad
+local keypad_fences = {}
 local battery_alert, battery_push, latest_battery_alert
 local presentation_ready = false
 local setup = Setup.new(function()
@@ -266,6 +268,10 @@ function OnDriverInit()
     updater:stop()
   end
   updater, update_settings = nil, nil
+  if keypad then
+    keypad:destroy()
+    keypad = nil
+  end
   if bridge then
     bridge.children = {}
   end
@@ -427,7 +433,7 @@ function OnDriverLateInit()
       return update_settings:get(name)
     end,
     busy = function()
-      if setup.running then
+      if setup.running or (keypad and keypad:busy()) then
         return true
       end
       if battery_push and (battery_push.active or #battery_push.jobs > 0) then
@@ -507,7 +513,7 @@ function OnDriverLateInit()
     return
   end
   account = value
-  client = Client.new(account, transport, monotonic)
+  client = Client.new(account, transport, monotonic, schedule)
   poller = Poller.new({
     now = monotonic,
     client = client,
@@ -544,6 +550,9 @@ function OnDriverLateInit()
   client.can_request = function()
     return poller:can_request(), math.max(0, poller.blocked_until - monotonic())
   end
+  client.on_management_rate_limit = function(err)
+    poller:cooldown(err)
+  end
   commands = Commands.new({
     now = monotonic,
     account = account,
@@ -559,6 +568,25 @@ function OnDriverLateInit()
       log:info("Schlage command %d %s: %s at %d ms %s", sequence, action, phase, elapsed, detail)
     end,
   })
+  keypad = Keypad.new(account, transport, schedule, function()
+    return poller:can_request()
+  end, function(failure)
+    poller:cooldown(failure)
+  end, keypad_fences, monotonic)
+  bridge.on_keypad_change = function(device, change, current, callback)
+    if updater and updater.active then
+      return callback(nil, { category = "update_in_progress" })
+    end
+    return keypad:change(device, change, current, callback)
+  end
+  bridge.on_management_read = function(id, kind, callback)
+    if kind == "history" then
+      return client:lock_history(id, callback)
+    end
+    return client:lock_users(id, kind == "users", callback, function(record)
+      return keypad:revision(id, record)
+    end)
+  end
   bridge.on_command = function(id, action)
     commands:request(id, action)
   end
@@ -625,6 +653,14 @@ function ExecuteCommand(command, params)
   Transport.quiet()
   if command == "LUA_ACTION" then
     command = params and params.ACTION
+  end
+  if command == "SCHLAGE_KEYPAD_CHANGE" then
+    local child = params and tonumber(params.CHILD)
+    local subscription = bridge and child and bridge.children[child]
+    if subscription and params.KIND == "keypad" then
+      bridge:request(subscription.binding, "MANAGEMENT_READ", params)
+    end
+    return
   end
   if update_settings and update_settings:execute(command, params) then
     if command == "SET_UPDATE_SETTING" and updater then
@@ -735,6 +771,10 @@ function OnDriverDestroyed()
   if poller then
     poller:stop()
   end
+  if keypad then
+    keypad:destroy()
+    keypad = nil
+  end
   if bridge then
     bridge:destroy()
   end
@@ -768,7 +808,7 @@ function OnBindingChanged(binding, _, bound)
     end
     for child, subscription in pairs(bridge.children) do
       if subscription.binding == binding and not bridge:is_bound(binding, child) then
-        bridge.children[child] = nil
+        bridge:drop_child(child)
       end
     end
   end

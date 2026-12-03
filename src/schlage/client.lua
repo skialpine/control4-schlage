@@ -1,9 +1,10 @@
 -- Authenticated discovery; retained objects are normalized public fields only.
 local Device = require("schlage.device")
+local Management = require("schlage.management")
 local Client = {}
 Client.__index = Client
 
-function Client.new(account, transport, now)
+function Client.new(account, transport, now, schedule)
   return setmetatable({
     account = account,
     transport = transport,
@@ -16,6 +17,7 @@ function Client.new(account, transport, now)
     observed_epoch = {},
     read_sequence = 0,
     now = now or os.time,
+    schedule = schedule,
   }, Client)
 end
 
@@ -216,6 +218,147 @@ function Client:read(id, callback)
         job.handle.cancel()
       end
       finish(nil, { category = "cancelled" })
+    end,
+  }
+end
+
+-- Raw code records stay with the account. The account projects their public
+-- fields before replying to a companion.
+function Client:read_management(id, kind, callback)
+  local generation = self.account.generation
+  local job = { callback = callback }
+  local refreshed = false
+  self.jobs[job] = true
+  local function current()
+    return not self.account.destroyed and generation == self.account.generation
+  end
+  local function finish(rows, err)
+    if job.done then
+      return
+    end
+    job.done, self.jobs[job] = true, nil
+    if current() then
+      callback(rows, err)
+    else
+      callback(nil, { category = "cancelled" })
+    end
+  end
+  local function authenticate(force)
+    self.account:ensure(function(session, err)
+      if job.done then
+        return
+      end
+      if not current() or err then
+        return finish(nil, err)
+      end
+      if self.can_request then
+        local allowed, delay = self.can_request()
+        if not allowed then
+          return finish(nil, { category = "rate_limited", retry_after = delay })
+        end
+      end
+      job.handle = self.transport:management(session.access_token, id, kind, function(raw, failure)
+        if job.done or not current() then
+          return finish(nil, { category = "cancelled" })
+        end
+        if failure then
+          if failure.category == "unauthorized" and not refreshed then
+            refreshed = true
+            local latest = self.account.session
+            return authenticate(not latest or latest.access_token == session.access_token)
+          end
+          if failure.category == "rate_limited" and self.on_management_rate_limit then
+            self.on_management_rate_limit(failure)
+          end
+          return finish(nil, failure)
+        end
+        if type(raw) ~= "table" or tostring(raw) ~= "JSON array" or (kind == "users" and #raw > 250) then
+          return finish(nil, { category = "malformed_response" })
+        end
+        local rows = {}
+        for index = 1, kind == "history" and math.min(50, #raw) or #raw do
+          if type(raw[index]) ~= "table" then
+            return finish(nil, { category = "malformed_response" })
+          end
+          rows[index] = raw[index]
+        end
+        finish(rows)
+      end)
+    end, force)
+  end
+  authenticate(false)
+  return {
+    cancel = function()
+      if job.handle then
+        job.handle.cancel()
+      end
+      finish(nil, { category = "cancelled" })
+    end,
+  }
+end
+
+function Client:lock_users(id, show_pins, callback, revision)
+  return self:read_management(id, "users", function(records, err)
+    if not records then
+      return callback(nil, err)
+    end
+    local users, failure = Management.users(records, show_pins)
+    if users and show_pins and revision then
+      for index, record in ipairs(records) do
+        users[index].revision = revision(record)
+      end
+    end
+    callback(users, failure)
+  end)
+end
+
+function Client:lock_history(id, callback)
+  local settled = false
+  local history_read, users_read, attribution_timer
+  local deadline = self.now() + 40
+  local function report(rows, err)
+    if settled then
+      return
+    end
+    settled = true
+    if attribution_timer then
+      attribution_timer.cancel()
+    end
+    callback(rows, err)
+  end
+  history_read = self:read_management(id, "history", function(records, err)
+    if not records then
+      return report(nil, err)
+    end
+    local remaining = math.min(10, deadline - self.now())
+    if remaining < 1 or not Management.needs_attribution(records) then
+      return report(Management.history(records))
+    end
+    if self.schedule then
+      attribution_timer = self.schedule(remaining, function()
+        report(Management.history(records))
+        if users_read then
+          users_read.cancel()
+        end
+      end)
+    end
+    users_read = self:lock_users(id, false, function(users, failure)
+      if failure and failure.category == "cancelled" then
+        return report(nil, failure)
+      end
+      report(Management.history(records, users))
+    end)
+  end)
+  return {
+    cancel = function()
+      settled = true
+      if attribution_timer then
+        attribution_timer.cancel()
+      end
+      history_read.cancel()
+      if users_read then
+        users_read.cancel()
+      end
     end,
   }
 end

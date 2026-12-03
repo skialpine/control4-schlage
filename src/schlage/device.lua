@@ -33,6 +33,10 @@ function Device.normalize(raw)
   elseif low == 1 or low == 2 then
     low_battery = true
   end
+  local code_length = attributes.accessCodeLength
+  if type(code_length) ~= "number" or code_length % 1 ~= 0 or code_length < 4 or code_length > 8 then
+    code_length = nil
+  end
   return {
     id = raw.deviceId,
     name = text(raw.name),
@@ -42,6 +46,7 @@ function Device.normalize(raw)
     connected = raw.connected == true,
     bolt = bolt,
     fault = bolt == "jammed",
+    code_length = code_length,
     battery = battery,
     low_battery = low_battery,
   }

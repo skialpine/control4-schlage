@@ -11,6 +11,9 @@ function Companion.new(options)
     nonce = options.nonce,
     provider = options.provider,
     send = options.send,
+    send_management = options.send_management,
+    schedule = options.schedule,
+    management = {},
     on_state = options.on_state,
     persist = options.persist,
     accepts = options.accepts,
@@ -22,19 +25,91 @@ function Companion.new(options)
 end
 
 function Companion:suspend()
+  self:cancel_management()
   self.subscription, self.sequence, self.account = self.nonce(), 0, 0
   self.state = { online = false, bolt = "unknown", outcome = "none" }
   self.on_state(self.state)
 end
 
 function Companion:refresh()
+  local account = self.provider()
+  local same_account = account and account ~= 0 and account == self.account
   self.subscription, self.sequence = self.nonce(), 0
   self.state.online = false
+  self.account = account
+  local interrupted = self:cancel_management()
   self.on_state(self.state)
-  self.account = self.provider()
-  if self.account and self.account ~= 0 then
+  if account and account ~= 0 then
     self.send(self.subscription)
   end
+  -- A keypad refusal may immediately request History on the new subscription.
+  if same_account then
+    for _, pending in pairs(interrupted) do
+      if pending.kind ~= "users_probe" then
+        pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
+      end
+    end
+  end
+end
+
+function Companion:cancel_management()
+  local requests = self.management
+  self.management = {}
+  for _, pending in pairs(requests) do
+    pending.timer.cancel()
+  end
+  return requests
+end
+
+function Companion:read_management(kind, callback, change)
+  if not self.subscription or not self.account or self.account == 0 or self.account ~= self.provider() then
+    return callback(nil, "management_unavailable")
+  end
+  local slot = kind == "users_probe" and "users" or kind
+  local previous = self.management[slot]
+  if previous then
+    if kind == "keypad" then
+      return callback(nil, "keypad_busy")
+    end
+    if kind == "users_probe" then
+      return
+    end
+    previous.timer.cancel()
+  end
+  local request = self.nonce()
+  local timer = self.schedule(kind == "keypad" and 70 or 45, function()
+    local pending = self.management[slot]
+    if pending and pending.request == request then
+      self.management[slot] = nil
+      callback(nil, kind == "keypad" and "keypad_unconfirmed" or "transport_error")
+    end
+  end)
+  self.management[slot] = { kind = kind, request = request, callback = callback, timer = timer }
+  self.send_management(self.subscription, kind, request, change)
+end
+
+function Companion:take_management(source, nonce, kind, request, data)
+  local slot = kind == "users_probe" and "users" or kind
+  local pending = self.management[slot]
+  if
+    not pending
+    or pending.kind ~= kind
+    or pending.request ~= request
+    or source ~= self.account
+    or source ~= self.provider()
+    or nonce ~= self.subscription
+    or type(data) ~= "table"
+  then
+    return false
+  end
+  self.management[slot] = nil
+  pending.timer.cancel()
+  if type(data.rows) == "table" then
+    pending.callback(data.rows)
+  else
+    pending.callback(nil, type(data.error) == "string" and data.error or "malformed_response")
+  end
+  return true
 end
 
 function Companion:take(source, nonce, data)
@@ -74,6 +149,7 @@ function Companion:take(source, nonce, data)
   }
   -- Copy an allowlist even when the sender is another project driver.
   local state = {
+    keypad = data.keypad == true,
     online = data.online == true,
     bolt = self.state.bolt or "unknown",
     fault = self.state.fault == true,

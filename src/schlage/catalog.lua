@@ -74,7 +74,7 @@ function Catalog:execute(command, params)
       if bridge.on_unbind then
         bridge.on_unbind(id)
       end
-      bridge.children[child] = nil
+      bridge:drop_child(child)
     end
     return true
   end

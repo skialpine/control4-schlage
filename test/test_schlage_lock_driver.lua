@@ -33,6 +33,14 @@ end
 function C4:SendToProxy(binding, command, params, kind)
   messages[#messages + 1] = { binding = binding, command = command, params = params, kind = kind }
 end
+local originalSendToDevice = C4.SendToDevice
+function C4:SendToDevice(device, command, params, allow_empty, log_command)
+  if command == "SCHLAGE_KEYPAD_CHANGE" then
+    messages[#messages + 1] = { device = device, command = command, params = params, log_command = log_command }
+    return true
+  end
+  return originalSendToDevice(self, device, command, params, allow_empty, log_command)
+end
 local function last(command)
   for i = #messages, 1, -1 do
     if messages[i].command == command then
@@ -98,6 +106,7 @@ local function handoff(bolt, connected, battery, low, outcome, intent)
       online = connected,
       connected = connected,
       supported = true,
+      keypad = true,
       bolt = bolt,
       name = "Test Door",
       model = "BE499WB",
@@ -191,6 +200,89 @@ ReceivedFromProxy(5001, "LOCK")
 T.eq("lock accepted", last("LOCK_INTENT").params.ACTION, "LOCK")
 ReceivedFromProxy(5001, "TOGGLE")
 T.eq("known toggle routed to authoritative account", last("LOCK_INTENT").params.ACTION, "TOGGLE")
+
+T.section("The real lock driver sends PINs only through the secret Users notification")
+ReceivedFromProxy(5001, "REQUEST_USERS")
+local users_request = last("MANAGEMENT_READ").params
+T.eq("explicit Navigator Users request goes to the account", users_request.KIND, "users")
+local ok, failure, trace = T.capture(function()
+  ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+    SOURCE = "42",
+    NONCE = users_request.NONCE,
+    KIND = users_request.KIND,
+    REQUEST = users_request.REQUEST,
+    JSON = JSON:encode({
+      rows = {
+        { id = "synthetic-code", name = "Guest", enabled = true, pin = "067842", revision = "synthetic-revision" },
+      },
+    }),
+  })
+end)
+T.truthy("driver forwards the Users response", ok, failure)
+local keypad_caps = {}
+for _, message in ipairs(messages) do
+  if message.command == "CAPABILITY_CHANGED" then
+    keypad_caps[message.params.NAME] = message.params.VALUE
+  end
+end
+T.eq("successful Users read enables the native Users list", keypad_caps.max_users, "250")
+T.eq("the connected keypad enables native editing", keypad_caps.can_edit_user_pin, "True")
+T.contains("the PIN reaches the native Users proxy", last("USERS").params, "<passcode>067842</passcode>")
+T.excludes("the driver trace does not contain the PIN", trace, "067842")
+T.excludes(
+  "the PIN is not published as a project property or variable",
+  JSON:encode({ properties, variables }),
+  "067842"
+)
+
+T.section("Native edit confirms only the fresh cloud result")
+local incoming = { USER_ID = "1", USER_NAME = "Updated Guest", PASSCODE = "009741", IS_ACTIVE = "false" }
+local dispatched = T.capture(function()
+  ReceivedFromProxy(5001, "EDIT_USER", incoming)
+end)
+T.truthy("native edit dispatches", dispatched)
+local routed = last("SCHLAGE_KEYPAD_CHANGE")
+T.eq("the PIN command targets only the bound account", routed.device, 42)
+T.eq("the PIN command disables Director command logging", routed.log_command, false)
+local change_request = routed.params
+T.eq("edit uses the identity-scoped keypad slot", change_request.KIND, "keypad")
+T.eq("the mutation names the mapped cloud record", JSON:decode(change_request.JSON), {
+  action = "edit",
+  revision = "synthetic-revision",
+  id = "synthetic-code",
+  name = "Updated Guest",
+  pin = "009741",
+  enabled = false,
+})
+T.eq("no success before readback", count("USER_CHANGED"), 0)
+ReceivedFromProxy(5001, "REQUEST_USERS")
+local pre_edit_list = last("MANAGEMENT_READ").params
+local acknowledged, reason, output = T.capture(function()
+  ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+    SOURCE = "42",
+    NONCE = change_request.NONCE,
+    KIND = change_request.KIND,
+    REQUEST = change_request.REQUEST,
+    JSON = JSON:encode({
+      rows = { { id = "synthetic-code", name = "Updated Guest", enabled = false, pin = "009741" } },
+    }),
+  })
+end)
+T.truthy("driver delivers authoritative mutation confirmation", acknowledged, reason)
+T.eq("the app receives the required confirmed PIN for this user", last("USER_CHANGED").params.PASSCODE, "009741")
+T.eq("the app sees the disabled state", last("USER_CHANGED").params.IS_ACTIVE, "false")
+T.excludes("the confirmation never traces the PIN", output, "009741")
+local refreshed_list = last("MANAGEMENT_READ").params
+T.neq("confirmation supersedes a Users request started before the edit", refreshed_list.REQUEST, pre_edit_list.REQUEST)
+local before_list = count("USERS")
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = pre_edit_list.NONCE,
+  KIND = "users",
+  REQUEST = pre_edit_list.REQUEST,
+  JSON = JSON:encode({ rows = { { id = "synthetic-code", name = "Guest", enabled = true, pin = "067842" } } }),
+})
+T.eq("a stale Users reply cannot replace the updated PIN", count("USERS"), before_list)
 
 T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
 local movement_count = count("LOCK_STATUS_CHANGED")
@@ -330,6 +422,20 @@ in_init = false
 T.eq("live companion Init publishes no properties, lists, or variable values", early_updates, {})
 T.eq("live companion Init sends no proxy messages", #messages, old_message_count)
 OnDriverLateInit("DIT_UPDATING")
+local capabilities = {}
+for index = old_message_count + 1, #messages do
+  local message = messages[index]
+  if message.binding == 5001 and message.command == "CAPABILITY_CHANGED" then
+    capabilities[message.params.NAME] = message.params.VALUE
+  end
+end
+T.eq("upgrade resets persisted History and Users capabilities on the native lock proxy", capabilities, {
+  has_internal_history = "True",
+  max_users = "0",
+  can_add_remove_user = "False",
+  can_edit_user = "False",
+  can_edit_user_pin = "False",
+})
 T.eq("LateInit publishes companion offline until a fresh snapshot", variables.ONLINE, "0")
 ExecuteCommand("SCHLAGE_SNAPSHOT", {
   SOURCE = "42",
