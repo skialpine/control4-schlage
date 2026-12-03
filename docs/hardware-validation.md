@@ -1,6 +1,6 @@
 # Hardware validation record
 
-Change: [native-schlage-driver](../openspec/changes/native-schlage-driver/proposal.md)
+Change: [native-schlage-driver](../openspec/changes/archive/2026-12-03-native-schlage-driver/proposal.md)
 
 Started: 2026-11-05. Current status: v2026110606-beta.1 is installed on the
 CORE1 / OS 3.4.3.741643-res test system. Native authentication, discovery,
