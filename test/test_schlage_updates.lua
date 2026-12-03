@@ -6,7 +6,6 @@ local deferred = require("deferred")
 local function fixture()
   local e = { now = 0, events = {}, calls = {}, statuses = {}, announcements = {}, enabled = "On", channel = "Stable" }
   e.manager = Updates.new({
-    filenames = { "schlage_account.c4z", "schlage_lock.c4z" },
     id = 31,
     coordinator = function()
       return e.leader or 31
@@ -40,7 +39,13 @@ local function fixture()
     end,
     github = {
       updateAll = function(_, repo, names, prerelease, force)
-        local call = { repo = repo, names = names, prerelease = prerelease, force = force, result = deferred.new() }
+        local call = {
+          repo = repo,
+          names = names,
+          prerelease = prerelease,
+          force = force,
+          result = deferred.new(),
+        }
         e.calls[#e.calls + 1] = call
         return call.result
       end,
@@ -76,6 +81,7 @@ T.eq("no request during startup", #e.calls, 0)
 e.advance(60)
 T.eq("one update flight", #e.calls, 1)
 T.eq("only the project's GitHub releases are queried", e.calls[1].repo, "skialpine/control4-schlage")
+T.eq("only the account archive is requested", e.calls[1].names, { "schlage_account.c4z" })
 T.falsy("stable excludes prereleases", e.calls[1].prerelease)
 T.falsy("automatic checks never force a reinstall or downgrade", e.calls[1].force)
 e.manager:check(true)
@@ -98,7 +104,7 @@ T.eq("Off disables scheduled checking", #e.calls, 0)
 e.manager:check(true)
 T.eq("manual check works while automatic checking is Off", #e.calls, 1)
 T.truthy("prerelease is an explicit selection", e.calls[1].prerelease)
-e.calls[1].result:resolve({ "schlage_lock.c4z" })
+e.calls[1].result:resolve({ "schlage_account.c4z" })
 T.eq("manual install result is visible", e.last(), "Installing updated drivers")
 e.advance(30000)
 T.eq("manual check does not enable automatic checks", #e.calls, 1)
@@ -189,26 +195,22 @@ T.eq("verified Schlage peer receives both settings", #sent, 3)
 settings:execute("SCHLAGE_GET_UPDATE_SETTINGS", { SOURCE = "999" })
 T.eq("unrelated device does not get a settings response", #sent, 3)
 
-T.section("Controller fallback still installs the account last")
+T.section("An older controller updates the account archive through the stock installer")
 local stock = require("lib.github-updater")
 local saved_download, saved_filename = stock.downloadOutdatedDrivers, C4.GetDriverFileName
-stock.downloadOutdatedDrivers = function()
-  return deferred.new():resolve({ "schlage_account.c4z", "schlage_lock.c4z" })
+stock.downloadOutdatedDrivers = function(_, _, names)
+  T.eq("the updater requests only the account archive", names, { "schlage_account.c4z" })
+  return deferred.new():resolve({ { name = "schlage_account.c4z", body = "account payload" } })
 end
 C4.GetDriverFileName = nil
-local tcp = require("c4_fixtures").captureTcpClient({ holdReplies = true })
-local result
-Updates.release_updater()
-  :updateAll("skialpine/control4-schlage", { "schlage_account.c4z", "schlage_lock.c4z" }, false, false)
-  :next(function(value)
-    result = value
-  end)
-T.contains("companion is first without GetDriverFileName", tcp.writes[1], "schlage_lock.c4z")
-T.eq("update waits for companion reply", #tcp.writes, 1)
-tcp.reply()
-T.contains("account is sent only after companion reply", tcp.writes[2], "schlage_account.c4z")
-tcp.reply()
-T.eq("both installed files finish in the fallback path", #result, 2)
+local tcp = require("c4_fixtures").captureTcpClient()
+local fixture_with_shared_updater = fixture()
+fixture_with_shared_updater.manager.github = stock
+fixture_with_shared_updater.manager:start()
+fixture_with_shared_updater.manager:check(true)
+T.eq("only one update is sent to Director", #tcp.writes, 1)
+T.contains("Director updates the account", tcp.writes[1], "schlage_account.c4z")
+T.eq("the archive reaches the controller store", ShimFiles("C4Z_ROOT")["schlage_account.c4z"], "account payload")
 tcp.restore()
 stock.downloadOutdatedDrivers, C4.GetDriverFileName = saved_download, saved_filename
 T.finish()

@@ -314,15 +314,13 @@ function OnDriverLateInit()
   if battery_alert then
     battery_alert:stop()
   end
-  for _, event in pairs(Events:getEvents().schlage_account or {}) do
-    C4:AddEvent(event.eventId, event.name, event.description)
-  end
   Events:getOrAddEvent(
     "schlage_account",
     "daily_low_battery",
     "Daily Low Battery Alert",
     "NAME Daily Low Battery Alert"
   )
+  Events:restoreEvents()
   battery_alert = BatteryAlert.new({
     persist = persist,
     push_ready = function()
@@ -509,6 +507,12 @@ function OnDriverLateInit()
   OnPropertyChanged("Schlage Email")
   OnPropertyChanged("Schlage Password")
   account:start()
+  local coordinator = Updates.coordinator()
+  if not coordinator or coordinator == C4:GetDeviceID() then
+    InstallDrivers({ { name = "schlage_lock.c4z" } }):next(nil, function()
+      log:warn("Could not install the Schlage Lock package carried by the account")
+    end)
+  end
 end
 
 function OnPropertyChanged(property)

@@ -2,8 +2,8 @@
 
 The project is distributed under AGPL-3.0; see LICENSE.
 
-- Finite Labs Control4 driver template v0.9.109, commit
-  `a8101b444d79e4e4c238fabd81d2c3c18935f8c7`, by Finite Labs, LLC:
+- Finite Labs Control4 driver template v0.9.129, commit
+  `462f91e89f86f3428974a97622469f9720081578`, by Finite Labs, LLC:
   <https://github.com/finitelabs/control4-driver-template>. Template-managed
   libraries, vendored bundles, tests, and tooling retain their upstream notices.
 

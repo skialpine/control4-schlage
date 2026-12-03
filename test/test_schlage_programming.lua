@@ -70,6 +70,7 @@ saved_conditions.schlage_lock.jammed = false
 saved_conditions.bad_namespace = "broken"
 persist:set("Conditionals", saved_conditions)
 C4:AddEvent(900, "Other", "Other")
+C4:AddEvent(901, "Unmanaged", "Unmanaged")
 local recovered = Programming.new()
 recovered:start()
 T.eq("valid event ID retained", events:getEvents().schlage_lock.locked.eventId, saved_id)
@@ -78,6 +79,7 @@ T.truthy("event without ID repaired", events:getEvents().schlage_lock.unlocked.e
 T.eq("event missing text repaired", ShimEvents()[ids.online.eventId].name, "Online")
 T.truthy("non-table event repaired", events:getEvents().schlage_lock.failed.eventId)
 T.truthy("unrelated event is not deleted", ShimEvents()[900])
+T.falsy("template restore clears the unmanaged event", ShimEvents()[901])
 T.truthy("damaged conditional repaired", conditions:getConditionals().schlage_lock.jammed.conditionalId)
 for _, conditional in pairs(GetConditionals()) do
   T.truthy("restored conditions have sort order", conditional.sort_order)

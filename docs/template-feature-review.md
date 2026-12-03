@@ -1,11 +1,11 @@
 # Template integration review
 
-Reviewed against the pinned Finite Labs template v0.9.109. This is an OSS driver;
+Reviewed against the pinned Finite Labs template v0.9.129. This is an OSS driver;
 template source updates remain explicit Copier updates reviewed in this repo.
 
 | Template feature | Decision for this driver |
 | --- | --- |
-| GitHub Releases updater | Included. One account coordinates the installed account/lock packages, companions first and its own package last. Shared On/Off and Stable/Prerelease controls; manual check and lasting status. |
+| GitHub Releases updater | Included. One account coordinates GitHub updates of the account archive, which carries the lock archive. Shared On/Off and Stable/Prerelease controls; manual check and lasting status. |
 | Shared update settings / generated driver filename list | Included. New instances synchronize with the existing account and setting changes do not echo indefinitely. |
 | Build, test, formatting, packaging and release workflows | Included. Tag and package versions must match; YYYYMMDDRR revisions support successive releases on one date. CI rejects version regression/reuse. |
 | Async HTTP / deferred operations | Already used. Schlage requests use a quiet protocol adapter and preserve strict JSON decoding. No raw authentication trace is enabled. |
@@ -104,3 +104,22 @@ Copier pins commit `a8101b444d79e4e4c238fabd81d2c3c18935f8c7`.
 - Retained strict Ultra redaction, raw dump suppression, startup publication
   timing, and increasing prerelease versions. This is build/documentation
   maintenance; the Schlage account and lock Lua sources are unchanged.
+
+## v0.9.109 to v0.9.129 maintenance
+
+Copier pins commit `462f91e89f86f3428974a97622469f9720081578`.
+
+- Use the template's embedded-driver packaging to ship the matching lock inside
+  the account archive. The stock GitHub updater downloads the account. When it
+  reloads, the stock installer installs the carried lock archive and updates any
+  older running lock companions. The standalone lock remains available for
+  Composer imports.
+- Use the template's OSS-only distribution support and CI artifact conditions.
+  Keep Schlage's version verification for untagged builds through the shared
+  verify target. The new build checks cover conditional Lua globals and OSS
+  package size.
+- Both drivers use the stock LateInit event restore. Schlage repairs incomplete
+  declarations under their existing IDs before the template restores saved
+  programming and clears unused dynamic IDs.
+- The template's cloud report feature requires enabling the diagnostics module
+  and a reporting destination for uploads. Schlage's snapshot stays local.

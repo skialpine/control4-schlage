@@ -1,5 +1,7 @@
 require("c4_shim")
 local T = require("testlib")
+local F = require("c4_fixtures")
+local LOCK_PACKAGE = "schlage_lock.c4z"
 local properties, requests, lines = {}, {}, {}
 local battery_events = {}
 local in_init, early_updates, registrations = false, {}, {}
@@ -77,7 +79,17 @@ local ok, err, output = T.capture(function()
   in_init = false
   T.eq("fresh Init publishes no properties, lists, or variable values", early_updates, {})
   T.eq("alert variable is registered during Init", registrations[1], { name = "BATTERY_ALERT_MESSAGE", in_init = true })
+  ShimFiles("C4Z/c4z")[LOCK_PACKAGE] = "embedded lock package"
+  local install = F.captureTcpClient()
   OnDriverLateInit("DIT_ADDING")
+  T.eq(
+    "startup installs the carried lock archive in the controller store",
+    ShimFiles("C4Z_ROOT")[LOCK_PACKAGE],
+    "embedded lock package"
+  )
+  T.eq("startup only installs the file when there are no lock instances", #install.writes, 0)
+  install.restore()
+  local battery_event_id = require("lib.events"):getEvents().schlage_account.daily_low_battery.eventId
   T.eq(
     "driver installs strict Ultra redaction",
     require("lib.redact").forLog({ pin = "PRIVATE_PIN" }).pin,
@@ -179,7 +191,28 @@ local ok, err, output = T.capture(function()
   old_discovery.callback(nil, 200, {}, JSON:newArray({ { deviceId = "obsolete", devicetypeId = "be499wifi" } }))
   T.eq("old discovery cannot publish between Init and LateInit", properties["Discovered Locks"], prior_discovery)
   T.eq("old discovery cannot restart requests", #requests, count_after_init)
+  ShimFiles("C4Z/c4z")[LOCK_PACKAGE] = "upgraded embedded lock package"
+  ShimFiles("C4Z_ROOT/schlage_lock")["driver.xml"] = "<devicedata><version>0</version></devicedata>"
+  local getDevices = C4.GetDevicesByC4iName
+  function C4:GetDevicesByC4iName(name)
+    return name == LOCK_PACKAGE and { [201] = "Existing lock" } or getDevices(self, name)
+  end
+  install = F.captureTcpClient()
   OnDriverLateInit("DIT_UPDATING")
+  install.restore()
+  C4.GetDevicesByC4iName = getDevices
+  T.eq(
+    "startup installs the newer companion archive",
+    ShimFiles("C4Z_ROOT")[LOCK_PACKAGE],
+    "upgraded embedded lock package"
+  )
+  T.eq("the installer requests exactly one companion update", #install.writes, 1)
+  T.contains("Director is told to update the existing companion", install.writes[1], LOCK_PACKAGE)
+  T.eq(
+    "the battery event keeps its programmed ID across an upgrade",
+    ShimEvents()[battery_event_id].name,
+    "Daily Low Battery Alert"
+  )
   T.eq(
     "LateInit initializes discovery while session refresh is pending",
     properties["Discovered Locks"],

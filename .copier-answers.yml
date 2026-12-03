@@ -1,9 +1,9 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v0.9.109
+_commit: v0.9.129
 _src_path: https://github.com/finitelabs/control4-driver-template.git
 cloud_diagnostics: false
 dc_pid: 0
-embedded_drivers: ''
+embedded_drivers: schlage_account:schlage_lock
 extra_build_secrets: ''
 extra_required_checks: ''
 github_org: skialpine
