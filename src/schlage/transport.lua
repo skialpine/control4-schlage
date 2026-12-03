@@ -124,6 +124,19 @@ function Transport:device(token, id, callback)
   }, callback)
 end
 
+local management_paths = {
+  history = "/logs?limit=50&sort=desc",
+  users = "/storage/accesscode",
+}
+
+function Transport:management(token, id, kind, callback)
+  local suffix = assert(management_paths[kind], "Unsupported lock management read")
+  return self:request("GET", self.config.api_url .. "/devices/" .. segment(id) .. suffix, nil, {
+    Authorization = "Bearer " .. token,
+    ["X-Api-Key"] = self.config.api_key,
+  }, callback)
+end
+
 function Transport:write(token, id, locked, callback)
   assert(type(locked) == "boolean", "Explicit lock intent required")
   return self:request(

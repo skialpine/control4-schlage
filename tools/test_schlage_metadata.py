@@ -53,10 +53,15 @@ class ComposerClassificationTest(unittest.TestCase):
                     )
                     self.assertEqual(connection.findtext("consumer"), "False")
                     self.assertEqual(connection.findtext("type"), "2")
+                    self.assertEqual(
+                        driver.findtext("capabilities/has_internal_history"), "True"
+                    )
+                    self.assertEqual(driver.findtext("capabilities/max_users"), "0")
                     self.assertTrue(
                         all(
                             cap.text == "False"
                             for cap in driver.findall("capabilities/*")
+                            if cap.tag not in ("has_internal_history", "max_users")
                         )
                     )
                     self.assertEqual(

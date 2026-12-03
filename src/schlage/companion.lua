@@ -11,6 +11,9 @@ function Companion.new(options)
     nonce = options.nonce,
     provider = options.provider,
     send = options.send,
+    send_management = options.send_management,
+    schedule = options.schedule,
+    management = {},
     on_state = options.on_state,
     persist = options.persist,
     accepts = options.accepts,
@@ -22,12 +25,14 @@ function Companion.new(options)
 end
 
 function Companion:suspend()
+  self:cancel_management()
   self.subscription, self.sequence, self.account = self.nonce(), 0, 0
   self.state = { online = false, bolt = "unknown", outcome = "none" }
   self.on_state(self.state)
 end
 
 function Companion:refresh()
+  self:cancel_management()
   self.subscription, self.sequence = self.nonce(), 0
   self.state.online = false
   self.on_state(self.state)
@@ -35,6 +40,58 @@ function Companion:refresh()
   if self.account and self.account ~= 0 then
     self.send(self.subscription)
   end
+end
+
+function Companion:cancel_management()
+  for _, pending in pairs(self.management) do
+    pending.timer.cancel()
+  end
+  self.management = {}
+end
+
+function Companion:read_management(kind, callback, background)
+  if not self.subscription or not self.account or self.account == 0 or self.account ~= self.provider() then
+    return callback(nil, "management_unavailable")
+  end
+  local previous = self.management[kind]
+  if previous then
+    if background then
+      return
+    end
+    previous.timer.cancel()
+  end
+  local request = self.nonce()
+  local timer = self.schedule(45, function()
+    local pending = self.management[kind]
+    if pending and pending.request == request then
+      self.management[kind] = nil
+      callback(nil, "transport_error")
+    end
+  end)
+  self.management[kind] = { request = request, callback = callback, timer = timer }
+  self.send_management(self.subscription, kind, request)
+end
+
+function Companion:take_management(source, nonce, kind, request, data)
+  local pending = self.management[kind]
+  if
+    not pending
+    or pending.request ~= request
+    or source ~= self.account
+    or source ~= self.provider()
+    or nonce ~= self.subscription
+    or type(data) ~= "table"
+  then
+    return false
+  end
+  self.management[kind] = nil
+  pending.timer.cancel()
+  if type(data.rows) == "table" then
+    pending.callback(data.rows)
+  else
+    pending.callback(nil, type(data.error) == "string" and data.error or "malformed_response")
+  end
+  return true
 end
 
 function Companion:take(source, nonce, data)

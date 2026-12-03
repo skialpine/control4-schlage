@@ -23,6 +23,16 @@ assignment. Use **Refresh Available Locks** to reload the list, or choose
    correct state when the bolt moves and when you operate the lock in Schlage
    Home.
 
+## History and keypad users
+
+In **Navigator → Locks & Sensors → Modify**, show the **Schlage Lock** tile for
+the physical lock. Open **Manage Lock → History** on that tile to see recent
+activity reported by Schlage. The generic Door Lock tile is for basic lock
+control. History depends on Schlage cloud access. **Users** lists the names and
+enabled status of keypad codes when the account can read them. If the list is
+missing, check **User Codes Status** on the companion's **Properties** tab. Use
+Schlage Home to change codes or schedules.
+
 ## Check status and troubleshoot
 
 **Properties** shows the reported bolt position, battery reading, and **Last
@@ -41,8 +51,7 @@ reported as locked does not tell you whether the door is closed.
 If a lock is offline or missing, check it in Schlage Home, run **Discover
 Locks** on the account, and use **Refresh Available Locks** on the companion.
 Changes made by hand or in Schlage Home can take a polling interval to appear.
-Control4 Toggle needs a known bolt position. For keypad codes and lock history,
-use the Schlage Home app.
+Control4 Toggle needs a known bolt position.
 
 ## Composer programming
 

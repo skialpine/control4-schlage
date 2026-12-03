@@ -544,6 +544,9 @@ function OnDriverLateInit()
   client.can_request = function()
     return poller:can_request(), math.max(0, poller.blocked_until - monotonic())
   end
+  client.on_management_rate_limit = function(err)
+    poller:cooldown(err)
+  end
   commands = Commands.new({
     now = monotonic,
     account = account,
@@ -559,6 +562,12 @@ function OnDriverLateInit()
       log:info("Schlage command %d %s: %s at %d ms %s", sequence, action, phase, elapsed, detail)
     end,
   })
+  bridge.on_management_read = function(id, kind, callback)
+    if kind == "history" then
+      return client:lock_history(id, callback)
+    end
+    return client:lock_users(id, callback)
+  end
   bridge.on_command = function(id, action)
     commands:request(id, action)
   end
@@ -768,7 +777,7 @@ function OnBindingChanged(binding, _, bound)
     end
     for child, subscription in pairs(bridge.children) do
       if subscription.binding == binding and not bridge:is_bound(binding, child) then
-        bridge.children[child] = nil
+        bridge:drop_child(child)
       end
     end
   end

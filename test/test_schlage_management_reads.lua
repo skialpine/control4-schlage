@@ -1,0 +1,172 @@
+require("c4_shim")
+local T = require("testlib")
+local Client = require("schlage.client")
+local Transport = require("schlage.transport")
+
+local transport = Transport.new({ api_url = "https://test.invalid", timeout = 15, api_key = "synthetic-key" })
+local requests, refreshes = {}, 0
+local account = { generation = 1 }
+function account:ensure(callback, force)
+  if force then
+    refreshes = refreshes + 1
+  end
+  callback({ access_token = "synthetic-token-" .. refreshes })
+end
+urlDo = function(method, url, body, headers, callback)
+  local request = { method = method, url = url, body = body, headers = headers, reply = callback }
+  requests[#requests + 1] = request
+  return {
+    Cancel = function()
+      request.cancelled = true
+    end,
+  }
+end
+local client = Client.new(account, transport)
+local rows, err
+local function receive(value, problem)
+  rows, err = value, problem
+end
+local function request()
+  return requests[#requests]
+end
+
+T.section("History and Users use authenticated, per-lock reads")
+client:read_management("synthetic/id?", "history", receive)
+T.eq(
+  "history GET path bounds and orders the request",
+  request().url,
+  "https://test.invalid/devices/synthetic%2Fid%3F/logs?limit=50&sort=desc"
+)
+T.eq("history method", request().method, "GET")
+T.eq("history access token", request().headers.Authorization, "Bearer synthetic-token-0")
+local events = JSON:newArray({})
+for index = 1, 51 do
+  events[index] = { createdAt = "2026-01-01T00:00:00Z" }
+end
+request().reply(nil, 200, {}, events)
+T.eq("history caps even an oversized reply", #rows, 50)
+client:read_management("second", "users", receive)
+T.eq(
+  "code storage is keyed by the selected lock",
+  request().url,
+  "https://test.invalid/devices/second/storage/accesscode"
+)
+request().reply(nil, 200, {}, "[]")
+T.eq("valid empty users list", rows, {})
+T.eq("empty response succeeds", err, nil)
+for _, body in ipairs({ "{}", "[false]", "[" .. string.rep("{},", 250) .. "{}]" }) do
+  client:read_management("second", "users", receive)
+  request().reply(nil, 200, {}, body)
+  T.eq("invalid or oversized list never becomes empty success", err.category, "malformed_response")
+  T.eq("invalid reply produces no rows", rows, nil)
+end
+
+T.section("Permission errors, renewal, and shared Retry-After")
+client:read_management("second", "users", receive)
+request().reply(nil, 403, {}, '{"message":"private refusal"}')
+T.eq("permission failure preserves its status", err.code, 403)
+T.eq("permission denial does not renew", refreshes, 0)
+T.eq("failure never returns the raw body", err.body, nil)
+
+client:read_management("second", "users", receive)
+local before_retry = #requests
+request().reply(nil, 401, {}, "{}")
+T.eq("unauthorized retries a read after one renewal", #requests, before_retry + 1)
+T.eq("retried read uses the renewed token", request().headers.Authorization, "Bearer synthetic-token-1")
+request().reply(nil, 401, {}, "{}")
+T.eq("a second unauthorized response stops", err.category, "unauthorized")
+T.eq("only one renewal", refreshes, 1)
+
+local cooldown
+client.on_management_rate_limit = function(failure)
+  cooldown = failure.retry_after
+end
+client:read_management("second", "history", receive)
+request().reply(nil, 429, { ["Retry-After"] = "73" }, "{}")
+T.eq("rate limit shares cooldown with polling and writes", cooldown, 73)
+T.eq("caller receives Retry-After", err.retry_after, 73)
+client.can_request = function()
+  return false, 72
+end
+local before_blocked = #requests
+client:read_management("second", "users", receive)
+T.eq("an active cooldown prevents a cloud call", #requests, before_blocked)
+T.eq("blocked caller sees remaining cooldown", err.retry_after, 72)
+client.can_request = nil
+
+T.section("Cancellation and account generation")
+local handle = client:read_management("second", "history", receive)
+local cancelled = request()
+handle.cancel()
+T.truthy("cancels the actual transfer", cancelled.cancelled)
+cancelled.reply(nil, 200, {}, "[]")
+T.eq("late reply cannot revive a cancelled read", err.category, "cancelled")
+client:read_management("second", "users", receive)
+account.generation = account.generation + 1
+request().reply(nil, 200, {}, "[]")
+T.eq("obsolete account response is discarded", err.category, "cancelled")
+client:read_management("second", "users", receive)
+client:cancel()
+T.truthy("invalidation cancels outstanding management reads", request().cancelled)
+T.eq("invalidation reports cancellation", err.category, "cancelled")
+T.section("History and Users return public fields only")
+client:lock_users("second", receive)
+request().reply(
+  nil,
+  200,
+  {},
+  '[{"accesscodeId":"guest","friendlyName":"Guest","disabled":1,"accessCode":"sentinel-pin"},'
+    .. '{"accesscodeId":"owner","friendlyName":"Owner","disabled":false,"notification":"sentinel-private"}]'
+)
+T.eq("named users preserve disabled status", rows, {
+  { id = "guest", name = "Guest", enabled = false },
+  { id = "owner", name = "Owner", enabled = true },
+})
+T.excludes("user replies contain no raw cloud fields", JSON:encode(rows), "sentinel")
+
+client:lock_history("second", receive)
+request().reply(
+  nil,
+  200,
+  {},
+  '[{"createdAt":"2026-01-01T01:00:00+01:00","message":{"eventCode":4}},'
+    .. '{"createdAt":"2026-01-01T00:00:01Z","message":{"eventCode":2,"keypadUuid":"guest","pin":"sentinel-pin"}},'
+    .. '{"createdAt":"2026-01-01T00:00:01Z","message":{"eventCode":2,"keypadUuid":"unavailable"}}]'
+)
+T.eq(
+  "history attribution reads users on the same lock",
+  request().url,
+  "https://test.invalid/devices/second/storage/accesscode"
+)
+request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"sentinel-pin"}]')
+T.eq("events preserve equal timestamps and use localizable UTC epoch values", rows, {
+  { id = 2, at = 1767225601, action = "Unlocked", source = "Guest" },
+  { id = 3, at = 1767225601, action = "Unlocked", source = "Keypad" },
+  { id = 1, at = 1767225600, action = "Unlocked", source = "Thumbturn" },
+})
+T.excludes("history replies contain no raw cloud fields", JSON:encode(rows), "sentinel")
+
+client:lock_history("second", receive)
+request().reply(nil, 200, {}, '[{"createdAt":"2026-01-01T00:00:01Z","message":{"eventCode":2,"keypadUuid":"guest"}}]')
+request().reply(nil, 403, {}, "{}")
+T.eq("restricted user list retains keypad history with source fallback", rows[1].source, "Keypad")
+client:lock_history("second", receive)
+request().reply(nil, 200, {}, '[{"createdAt":"2026-02-30T00:00:00Z","message":"RESET_LOGS"}]')
+T.eq("invalid timestamps are rejected", err.category, "malformed_response")
+T.section("Management reads stay private even with debug switches on")
+local writes = 0
+local native_persist = C4.PersistSetValue
+function C4:PersistSetValue()
+  writes = writes + 1
+end
+local ok, failure, transcript = T.capture(function()
+  DEBUGPRINT, DEBUG_URL, DEBUG_RFN = true, true, true
+  client:lock_users("second", receive)
+  request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"sentinel-pin"}]')
+end)
+C4.PersistSetValue = native_persist
+T.truthy("reading users succeeded", ok, failure)
+T.excludes("raw PIN never reaches the captured output", transcript, "sentinel-pin")
+T.falsy("raw debug switches stay disabled", DEBUGPRINT or DEBUG_URL or DEBUG_RFN)
+T.eq("user lists are never persisted", writes, 0)
+T.finish()
