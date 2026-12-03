@@ -6,6 +6,7 @@ local Companion = require("schlage.companion")
 local Registry = require("schlage.registry")
 local bindings = require("lib.bindings")
 local F = require("c4_fixtures")
+local log = require("lib.logging")
 
 bindings:reset()
 local account_id, left, right = C4:GetDeviceID(), 201, 202
@@ -33,9 +34,9 @@ bridge.on_management_read = function(id, kind, finish)
     end,
   }
 end
-function C4:SendToDevice(id, command, params)
+function C4:SendToDevice(id, command, params, _, log_command)
   if command == "SCHLAGE_MANAGEMENT_RESULT" then
-    sent[#sent + 1] = { id = id, params = params }
+    sent[#sent + 1] = { id = id, params = params, log_command = log_command }
   end
 end
 local function subscribe(binding, child, nonce)
@@ -53,10 +54,21 @@ read(a, left, "wrong", "users", "wrong")
 T.eq("unbound and stale nonce requests do not reach the cloud", #reads, 0)
 read(a, left, "left", "users", "users-1")
 read(b, right, "right", "history", "history-2")
+read(a, left, "left", "users_probe", "late-probe")
+T.eq("a delayed probe cannot replace the explicit read at the bridge", #reads, 2)
 T.eq("cloud read derives the lock from the binding", reads[1].id, "first")
 T.eq("the second companion hits its own lock", reads[2].id, "second")
 reads[2].finish({ { id = 1, at = 1, action = "Unlocked", source = "Keypad" } })
-reads[1].finish({ { id = "named", name = "Guest", enabled = true } })
+log:setLogLevel("6 - Ultra")
+log:setLogMode("Print")
+local ok, failure, output = T.capture(function()
+  reads[1].finish({ { id = "named", name = "Guest", enabled = true, pin = "803672" } })
+end)
+log:setLogMode("Off")
+T.truthy("the explicit Users response is delivered", ok, failure)
+T.contains("the intended companion receives the PIN", sent[2].params.JSON, "803672")
+T.eq("Director command logging is explicitly disabled", sent[2].log_command, false)
+T.excludes("Ultra trace omits the PIN", output, "803672")
 T.eq("only the requesting companion receives its history", sent[1].id, right)
 T.eq("only the requesting companion receives its users", sent[2].id, left)
 T.eq(
@@ -89,7 +101,7 @@ read(a, left, "rebound", "users", "unsupported")
 T.eq("unsupported locks get an immediate reply", JSON:decode(sent[3].params.JSON).error, "management_unavailable")
 
 T.section("Companions only accept their current matching reply")
-local provider, nonce, replies = account_id, 0, {}
+local provider, nonce, replies, outgoing = account_id, 0, {}, {}
 local clock = F.virtualClock()
 local companion = Companion.new({
   nonce = function()
@@ -114,16 +126,15 @@ local companion = Companion.new({
   end,
   on_state = function() end,
   send = function() end,
-  send_management = function() end,
+  send_management = function(subscription, kind, request)
+    outgoing[#outgoing + 1] = { subscription = subscription, kind = kind, request = request }
+  end,
 })
 companion:refresh()
 local function receive(rows, err)
   replies[#replies + 1] = { rows = rows, err = err }
 end
 companion:read_management("history", receive)
-companion:read_management("history", function()
-  error("unexpected background reply")
-end, true)
 T.falsy("foreign provider cannot answer", companion:take_management(999, "1", "history", "2", { rows = {} }))
 T.falsy("wrong request cannot answer", companion:take_management(account_id, "1", "history", "wrong", { rows = {} }))
 T.truthy("matching reply accepted", companion:take_management(account_id, "1", "history", "2", { rows = {} }))
@@ -139,5 +150,29 @@ T.falsy(
 T.eq("only the current reply was used", #replies, 1)
 clock.run(45000)
 T.eq("a request without a valid reply ends on timeout", replies[2].err, "transport_error")
+provider = account_id
+companion:refresh()
+companion:read_management("users", receive)
+local user_request = outgoing[#outgoing]
+companion:read_management("users_probe", function()
+  error("an availability probe must not replace an explicit list")
+end)
+T.eq("users probe leaves the explicit PIN request in flight", outgoing[#outgoing], user_request)
+T.falsy(
+  "a probe result cannot satisfy a PIN request",
+  companion:take_management(account_id, user_request.subscription, "users_probe", user_request.request, { rows = {} })
+)
+T.truthy(
+  "matching explicit Users request accepts its reply",
+  companion:take_management(
+    account_id,
+    user_request.subscription,
+    "users",
+    user_request.request,
+    { rows = { { id = "sample", pin = "0042" } } }
+  )
+)
+T.eq("PIN is forwarded only in the matching reply", replies[3].rows[1].pin, "0042")
+T.eq("completed requests retain no PIN rows", next(companion.management), nil)
 clock.restore()
 T.finish()

@@ -3,7 +3,7 @@
 ## 1. Cloud reads and safe routing
 
 - [x] 1.1 Add authenticated, cancellable Schlage history and code-list reads, using synthetic transport fixtures for bounded results, malformed responses, permission failures, renewal, and Retry-After.
-- [x] 1.2 Add account-side projections for history and named codes. Verify timestamps, source attribution and fallback, enabled status, and the absence of PINs in companion replies, persistence, diagnostics, and Ultra logs using synthetic fixtures.
+- [x] 1.2 Add account-side projections for history and named codes. Verify timestamps, source attribution and fallback, enabled status, and PINs in fresh Users replies. Verify PINs stay out of background probes, history, persistence, diagnostics, and Ultra logs using synthetic fixtures.
 - [x] 1.3 Route management requests through the current binding and account generation. Extend bridge and companion tests to prove isolated routing for two locks and rejection of stale replies after rebind, sign-out, or removal.
 
 ## 2. Navigator History and Users
@@ -15,7 +15,7 @@
 ## 3. Keypad code writes
 
 - [ ] 3.1 Implement scoped add, edit, enable, disable, and delete operations with model-appropriate PIN validation. Verify leading zeros, per-lock duplicate PIN rejection without a write (including inactive codes and edits that keep their own PIN), targeted record updates, schedule and notification preservation, and rejection when settings cannot be preserved.
-- [ ] 3.2 Connect Navigator mutation handlers to bounded readback and explicit outcomes. Verify duplicate submissions, outside edits, authorization loss, rate limiting, ambiguous writes, and late responses. Verify sanitized Control4 app refusal entries in History, the confirmation and transient Users PIN echo, expiry, clearing on identity change, and the absence of mutation replay or leakage to logs and persisted state.
+- [ ] 3.2 Connect Navigator mutation handlers to bounded readback and explicit outcomes. Verify duplicate submissions, outside edits, authorization loss, rate limiting, ambiguous writes, and late responses. Verify sanitized Control4 app refusal entries in History, the confirmation from fresh PIN readback, discarding obsolete results on identity change, and the absence of mutation replay or leakage to logs and persisted state.
 - [ ] 3.3 Document the supported keypad operations and test them end to end with a temporary code on the BE499WB. Verify that keypad access follows the enabled state, existing settings survive edit, and the temporary code is removed after testing.
 
 ## 4. Integration verification

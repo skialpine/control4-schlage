@@ -566,7 +566,7 @@ function OnDriverLateInit()
     if kind == "history" then
       return client:lock_history(id, callback)
     end
-    return client:lock_users(id, callback)
+    return client:lock_users(id, kind == "users", callback)
   end
   bridge.on_command = function(id, action)
     commands:request(id, action)

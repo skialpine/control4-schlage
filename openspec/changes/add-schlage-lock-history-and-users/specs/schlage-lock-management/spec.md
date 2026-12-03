@@ -18,11 +18,11 @@ The driver SHALL show the selected lock's recent Schlage activity in Navigator, 
 - **THEN** the screen finishes loading and indicates that history is unavailable, distinct from a successful empty result
 
 ### Requirement: Named keypad codes
-The driver SHALL list the selected lock's cloud-reported keypad codes by name and enabled status, including existing Schlage Home codes returned by the service.
+The driver SHALL list the selected lock's cloud-reported keypad codes by name, enabled status, and current PIN when Schlage supplies it, including existing Schlage Home codes returned by the service.
 
 #### Scenario: A code already exists in Schlage Home
 - **WHEN** Navigator opens Users for a lock with a named code created in Schlage Home
-- **THEN** the list shows that code's name and enabled status without displaying its PIN
+- **THEN** the list shows that code's name, enabled status, and the PIN returned by the current Schlage read
 
 ### Requirement: Keypad code changes
 The driver SHALL support adding, editing, enabling, disabling, and deleting named codes when the current account and lock support the operation. It SHALL preserve the existing PIN when an edit omits a new one and preserve existing schedules and use-notification preferences.
@@ -45,15 +45,16 @@ The driver SHALL support adding, editing, enabling, disabling, and deleting name
 - **AND** the duplicate check applies to the selected lock's codes and excludes the code being edited
 
 ### Requirement: Keypad PIN confidentiality
-The driver SHALL keep PINs out of history, persisted state, logs, and diagnostics. It SHALL keep PINs read from Schlage out of Navigator responses. To confirm a successful add or PIN change, the driver SHALL echo only the PIN entered for that operation in the confirmation and the affected user's row for at most 60 seconds. The echo SHALL be cleared on expiry, removal, or a change of lock or account.
+The driver SHALL fetch PINs from Schlage for each Users request and SHALL NOT cache or persist them. Only the Users response and the active mutation confirmation SHALL contain PINs. History, background probes, statuses, logs, and diagnostics SHALL exclude PINs.
 
 #### Scenario: Schlage returns plaintext PINs
-- **WHEN** a cloud read returns names, metadata, and plaintext PINs
-- **THEN** Navigator and diagnostics receive only the fields appropriate to those outputs and contain no PINs, even at the most verbose log level
+- **WHEN** Schlage returns PINs during a Users request
+- **THEN** only the current lock's Users response carries them
+- **AND** a subsequent failed Users request never returns a previously seen PIN
 
 #### Scenario: Navigator confirms a new PIN
-- **WHEN** Navigator reads Users immediately after a confirmed add or PIN change
-- **THEN** only the affected user's row carries the PIN entered for that operation, and after the echo expires no row carries a PIN
+- **WHEN** a fresh Schlage read confirms an add or PIN change
+- **THEN** the app sees the submitted PIN in the confirmation and the changed user's PIN in the fresh Users response
 
 ### Requirement: Lock identity and capabilities
 The driver SHALL enable management features only for supported lock and account combinations. Every request and response SHALL remain scoped to the companion's current physical lock and account.

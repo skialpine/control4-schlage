@@ -295,12 +295,12 @@ function Client:read_management(id, kind, callback)
   }
 end
 
-function Client:lock_users(id, callback)
+function Client:lock_users(id, show_pins, callback)
   return self:read_management(id, "users", function(records, err)
     if not records then
       return callback(nil, err)
     end
-    callback(Management.users(records))
+    callback(Management.users(records, show_pins))
   end)
 end
 
@@ -321,7 +321,7 @@ function Client:lock_history(id, callback)
     for _, record in ipairs(records) do
       local message = record.message
       if type(message) == "table" and (message.eventCode == 1 or message.eventCode == 2 or message.eventCode == 64) then
-        users_read = self:lock_users(id, function(users, failure)
+        users_read = self:lock_users(id, false, function(users, failure)
           if failure and failure.category == "cancelled" then
             return report(nil, failure)
           end

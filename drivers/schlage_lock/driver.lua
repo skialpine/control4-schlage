@@ -75,13 +75,13 @@ local retryable_management_errors = {
   transport_error = true,
 }
 
-local function read_management(kind, callback, background)
+local function read_management(kind, callback)
   companion:read_management(kind, function(rows, err)
-    if kind == "users" and retryable_management_errors[err] then
+    if (kind == "users" or kind == "users_probe") and retryable_management_errors[err] then
       management_online = false
     end
     callback(rows, err)
-  end, background)
+  end)
 end
 
 local function present(state)
@@ -123,9 +123,9 @@ local function present(state)
       management:users_available(false)
     elseif not management_online or changed then
       management_online = true
-      read_management("users", function(rows)
+      read_management("users_probe", function(rows)
         management:users(rows, false)
-      end, true)
+      end)
     end
   end
 end
@@ -230,7 +230,11 @@ function OnDriverLateInit()
     end,
   })
   management = LockManagement.new(read_management, function(command, payload)
-    C4:SendToProxy(5001, command, payload, "NOTIFY")
+    if command == "USERS" then
+      SendSecretToProxy(5001, command, payload, "NOTIFY")
+    else
+      C4:SendToProxy(5001, command, payload, "NOTIFY")
+    end
   end, function()
     return companion and companion.state.online
   end, function(status)

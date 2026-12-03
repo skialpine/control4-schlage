@@ -103,7 +103,7 @@ function Bridge:read_management(binding, child, params)
     not subscription
     or subscription.binding ~= binding
     or subscription.nonce ~= params.NONCE
-    or (kind ~= "history" and kind ~= "users")
+    or (kind ~= "history" and kind ~= "users" and kind ~= "users_probe")
     or type(request) ~= "string"
     or request == ""
     or #request > 100
@@ -124,7 +124,7 @@ function Bridge:read_management(binding, child, params)
     then
       return
     end
-    C4:SendToDevice(child, "SCHLAGE_MANAGEMENT_RESULT", {
+    SendSecretToDevice(child, "SCHLAGE_MANAGEMENT_RESULT", {
       SOURCE = tostring(C4:GetDeviceID()),
       NONCE = subscription.nonce,
       KIND = kind,
@@ -137,15 +137,19 @@ function Bridge:read_management(binding, child, params)
     return
   end
   subscription.management = subscription.management or {}
-  local previous = subscription.management[kind]
-  local pending = {}
-  subscription.management[kind] = pending
+  local slot = kind == "users_probe" and "users" or kind
+  local previous = subscription.management[slot]
+  if kind == "users_probe" and previous and previous.kind == "users" then
+    return
+  end
+  local pending = { kind = kind }
+  subscription.management[slot] = pending
   if previous and previous.handle then
     previous.handle.cancel()
   end
   pending.handle = self.on_management_read(id, kind, function(rows, err)
-    if subscription.management[kind] == pending then
-      subscription.management[kind] = nil
+    if subscription.management[slot] == pending then
+      subscription.management[slot] = nil
       respond(rows, err)
     end
   end)

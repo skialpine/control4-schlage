@@ -110,7 +110,7 @@ client:cancel()
 T.truthy("invalidation cancels outstanding management reads", request().cancelled)
 T.eq("invalidation reports cancellation", err.category, "cancelled")
 T.section("History and Users return public fields only")
-client:lock_users("second", receive)
+client:lock_users("second", false, receive)
 request().reply(
   nil,
   200,
@@ -153,6 +153,27 @@ T.eq("restricted user list retains keypad history with source fallback", rows[1]
 client:lock_history("second", receive)
 request().reply(nil, 200, {}, '[{"createdAt":"2026-02-30T00:00:00Z","message":"RESET_LOGS"}]')
 T.eq("invalid timestamps are rejected", err.category, "malformed_response")
+T.section("Users fetch the current PIN without retaining a previous result")
+client:lock_users("second", true, receive)
+request().reply(
+  nil,
+  200,
+  {},
+  '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":42,"accessCodeLength":6},'
+    .. '{"accesscodeId":"unavailable","friendlyName":"Unavailable","accessCode":"invalid-pin"}]'
+)
+T.eq("numeric PIN uses the reported width", rows[1].pin, "000042")
+T.eq("malformed PIN is omitted", rows[2].pin, nil)
+local first_users = request()
+client:lock_users("second", true, receive)
+T.neq("each Users request reaches Schlage", request(), first_users)
+request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"0018"}]')
+T.eq("new cloud value replaces the previous value", rows[1].pin, "0018")
+client:lock_users("second", true, receive)
+request().reply(nil, 503, {}, "{}")
+T.eq("failed Users read never returns a previously read PIN", rows, nil)
+T.eq("failed read remains an error", err.category, "transient_error")
+
 T.section("Management reads stay private even with debug switches on")
 local writes = 0
 local native_persist = C4.PersistSetValue
@@ -161,12 +182,18 @@ function C4:PersistSetValue()
 end
 local ok, failure, transcript = T.capture(function()
   DEBUGPRINT, DEBUG_URL, DEBUG_RFN = true, true, true
-  client:lock_users("second", receive)
-  request().reply(nil, 200, {}, '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":"sentinel-pin"}]')
+  client:lock_users("second", true, receive)
+  request().reply(
+    nil,
+    200,
+    {},
+    '[{"accesscodeId":"guest","friendlyName":"Guest","accessCode":802163,"accessCodeLength":6}]'
+  )
 end)
 C4.PersistSetValue = native_persist
 T.truthy("reading users succeeded", ok, failure)
-T.excludes("raw PIN never reaches the captured output", transcript, "sentinel-pin")
+T.eq("authorized Users response received the test PIN", rows[1].pin, "802163")
+T.excludes("raw PIN never reaches the captured output", transcript, "802163")
 T.falsy("raw debug switches stay disabled", DEBUGPRINT or DEBUG_URL or DEBUG_RFN)
 T.eq("user lists are never persisted", writes, 0)
 T.finish()

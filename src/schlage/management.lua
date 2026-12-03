@@ -76,7 +76,27 @@ local function epoch(value)
   return days * 86400 + h * 3600 + min * 60 + sec + (tonumber(fraction) or 0) - offset
 end
 
-function Management.users(records)
+local function reported_pin(record)
+  local code, length = record.accessCode, record.accessCodeLength
+  if type(code) == "number" then
+    if code < 0 or code > 99999999 or code % 1 ~= 0 then
+      return nil
+    end
+    code = string.format("%d", code)
+  end
+  if type(code) ~= "string" or not code:match("^[0-9]+$") then
+    return nil
+  end
+  if length == nil then
+    length = math.max(4, #code)
+  end
+  if type(length) ~= "number" or length < 4 or length > 8 or length % 1 ~= 0 or #code > length then
+    return nil
+  end
+  return string.rep("0", length - #code) .. code
+end
+
+function Management.users(records, show_pins)
   local users, seen = {}, {}
   for _, record in ipairs(records) do
     local id, name, disabled = record.accesscodeId, record.friendlyName, record.disabled
@@ -91,7 +111,12 @@ function Management.users(records)
     end
     name = Page.cut(name:gsub("%c", " "), 100)
     seen[id] = true
-    users[#users + 1] = { id = id, name = name, enabled = disabled ~= true and disabled ~= 1 }
+    users[#users + 1] = {
+      id = id,
+      name = name,
+      enabled = disabled ~= true and disabled ~= 1,
+      pin = show_pins and reported_pin(record) or nil,
+    }
   end
   return users
 end

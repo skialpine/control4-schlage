@@ -192,6 +192,28 @@ T.eq("lock accepted", last("LOCK_INTENT").params.ACTION, "LOCK")
 ReceivedFromProxy(5001, "TOGGLE")
 T.eq("known toggle routed to authoritative account", last("LOCK_INTENT").params.ACTION, "TOGGLE")
 
+T.section("The real lock driver sends PINs only through the secret Users notification")
+ReceivedFromProxy(5001, "REQUEST_USERS")
+local users_request = last("MANAGEMENT_READ").params
+T.eq("explicit Navigator Users request goes to the account", users_request.KIND, "users")
+local ok, failure, trace = T.capture(function()
+  ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+    SOURCE = "42",
+    NONCE = users_request.NONCE,
+    KIND = users_request.KIND,
+    REQUEST = users_request.REQUEST,
+    JSON = JSON:encode({ rows = { { id = "synthetic-code", name = "Guest", enabled = true, pin = "067842" } } }),
+  })
+end)
+T.truthy("driver forwards the Users response", ok, failure)
+T.contains("the PIN reaches the native Users proxy", last("USERS").params, "<passcode>067842</passcode>")
+T.excludes("the driver trace does not contain the PIN", trace, "067842")
+T.excludes(
+  "the PIN is not published as a project property or variable",
+  JSON:encode({ properties, variables }),
+  "067842"
+)
+
 T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
 local movement_count = count("LOCK_STATUS_CHANGED")
 handoff("locked", false, 0, true)

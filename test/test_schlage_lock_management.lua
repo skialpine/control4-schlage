@@ -41,7 +41,7 @@ read().reply(nil, "transport_error")
 T.contains("failure is distinct from an empty history", notification().data, "Schlage history is unavailable")
 
 T.section("Users are read-only and IDs are scoped")
-local row = { id = "synthetic-cloud-id", name = "Guest <AM>", enabled = false }
+local row = { id = "synthetic-cloud-id", name = "Guest <AM>", enabled = false, pin = "0042" }
 management:handle("REQUEST_USERS")
 read().reply({ row })
 T.eq(
@@ -55,10 +55,11 @@ T.contains("user name is XML escaped", notification().data, "<user_name>Guest &l
 T.contains("disabled state is shown", notification().data, "<is_active>false</is_active>")
 T.eq("successful read status", status, "Available (read only)")
 T.excludes("cloud identifiers stay out of the Users XML", notification().data, row.id)
-T.contains("reported code is blank", notification().data, "<passcode></passcode>")
+T.contains("fresh PIN is shown with leading zeros", notification().data, "<passcode>0042</passcode>")
 management:handle("REQUEST_USERS")
 read().reply({ row })
 T.contains("ID remains stable across lists", notification().data, "<user_id>1</user_id>")
+T.eq("only the scoped ID is retained locally", management.ids, { [row.id] = 1 })
 management:identity("second", "account")
 T.eq("changing locks clears read access until a new list succeeds", notification().data.VALUE, "0")
 management:handle("REQUEST_USERS")

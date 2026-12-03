@@ -7,8 +7,8 @@ The native Schlage lock can control the bolt and report status, while activity d
 ## What Changes
 
 - Show recent Schlage activity in Navigator's History tab, including timestamps, actions, and available source attribution.
-- Show the lock's cloud-reported named keypad codes in Navigator's Users tab, including existing Schlage Home entries returned for that lock.
-- Allow adding, editing, disabling, re-enabling, and deleting keypad codes where the lock and account support those operations. Preserve schedules and notification preferences during edits. Briefly echo the PIN just entered so Navigator can confirm an add or PIN change.
+- Show the lock's named keypad codes and their current PINs in Navigator's Users tab, fetched directly from Schlage each time.
+- Allow adding, editing, disabling, re-enabling, and deleting keypad codes where the lock and account support those operations. Preserve schedules and notification preferences during edits. Confirm an add or PIN change with fresh Schlage readback so Navigator sees the PIN it submitted.
 - Validate history and the read-only user list on an Encode Plus BE499WB before validating writes with a temporary code. Schedule editing, Schlage account sharing, and lock settings are follow-up work.
 
 ## Capabilities

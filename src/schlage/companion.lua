@@ -49,33 +49,36 @@ function Companion:cancel_management()
   self.management = {}
 end
 
-function Companion:read_management(kind, callback, background)
+function Companion:read_management(kind, callback)
   if not self.subscription or not self.account or self.account == 0 or self.account ~= self.provider() then
     return callback(nil, "management_unavailable")
   end
-  local previous = self.management[kind]
+  local slot = kind == "users_probe" and "users" or kind
+  local previous = self.management[slot]
   if previous then
-    if background then
+    if kind == "users_probe" then
       return
     end
     previous.timer.cancel()
   end
   local request = self.nonce()
   local timer = self.schedule(45, function()
-    local pending = self.management[kind]
+    local pending = self.management[slot]
     if pending and pending.request == request then
-      self.management[kind] = nil
+      self.management[slot] = nil
       callback(nil, "transport_error")
     end
   end)
-  self.management[kind] = { request = request, callback = callback, timer = timer }
+  self.management[slot] = { kind = kind, request = request, callback = callback, timer = timer }
   self.send_management(self.subscription, kind, request)
 end
 
 function Companion:take_management(source, nonce, kind, request, data)
-  local pending = self.management[kind]
+  local slot = kind == "users_probe" and "users" or kind
+  local pending = self.management[slot]
   if
     not pending
+    or pending.kind ~= kind
     or pending.request ~= request
     or source ~= self.account
     or source ~= self.provider()
@@ -84,7 +87,7 @@ function Companion:take_management(source, nonce, kind, request, data)
   then
     return false
   end
-  self.management[kind] = nil
+  self.management[slot] = nil
   pending.timer.cancel()
   if type(data.rows) == "table" then
     pending.callback(data.rows)

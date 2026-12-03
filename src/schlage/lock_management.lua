@@ -53,7 +53,10 @@ function LockManagement:users(rows, send)
     current[row.id] = id
     list[#list + 1] = tag(
       "user",
-      text("user_id", id) .. text("user_name", row.name) .. text("passcode", "") .. text("is_active", row.enabled)
+      text("user_id", id)
+        .. text("user_name", row.name)
+        .. text("passcode", row.pin or "")
+        .. text("is_active", row.enabled)
     )
   end
   if rows then
