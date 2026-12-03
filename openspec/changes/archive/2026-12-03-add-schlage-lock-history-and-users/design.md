@@ -25,7 +25,7 @@ Scope is limited to on-demand management. Event streaming, Composer attribution,
 
 ## Risks / Trade-offs
 
-- Shared or restricted accounts can have different rights. Probe each feature independently and report permission failures without inferring write access from a successful read.
+- Shared or restricted accounts can have different rights. The release has no verified pre-write permission signal for an account that can read keypad codes but cannot write them. This combination remains an unverified edge case. Schlage enforces write permissions and a denied request disables editing for that binding. Revisit when the combination is reproduced or a permission signal is confirmed.
 - Schlage can change the cloud behavior and limit or delay requests. Use bounded requests, honor Retry-After, and report failures without replaying writes.
 - Renames, deletes, and outside edits can race with a stale Navigator list. Check record identity against current cloud data and discard responses from invalidated bindings.
 - An access-code edit can silently replace scheduling or notification fields. Test preservation with synthetic fixtures and verify using a scheduled temporary code on the live lock.
