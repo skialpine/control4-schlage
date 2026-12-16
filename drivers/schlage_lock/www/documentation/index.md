@@ -67,7 +67,9 @@ reported as locked does not tell you whether the door is closed.
 If a lock is offline or missing, check it in Schlage Home, run **Discover
 Locks** on the account, and use **Refresh Available Locks** on the companion.
 Changes made by hand or in Schlage Home can take a polling interval to appear.
-Control4 Toggle needs a known bolt position.
+Control4 Toggle needs a known bolt position, and acts on the state Navigator
+shows: while Schlage catches up after a lock or unlock, a second tap repeats the
+first.
 
 ## Composer programming
 

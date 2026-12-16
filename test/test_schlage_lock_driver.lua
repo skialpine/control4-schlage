@@ -219,7 +219,11 @@ handoff("locked", true, 87, false, "confirmed", "lock")
 ReceivedFromProxy(5001, "TOGGLE")
 T.eq("a toggle of a locked lock asks the account to unlock", last("LOCK_INTENT").params.ACTION, "UNLOCK")
 ReceivedFromProxy(5001, "TOGGLE")
-T.eq("a second tap before the lock moves reverses it", last("LOCK_INTENT").params.ACTION, "LOCK")
+T.eq(
+  "a second tap before the lock moves repeats it, as Navigator still shows locked",
+  last("LOCK_INTENT").params.ACTION,
+  "UNLOCK"
+)
 handoff("locked", true, 87, false, "confirmed", "lock")
 ReceivedFromProxy(5001, "UNLOCK")
 handoff("locked", true, 87, false, "rejected: offline", "unlock")

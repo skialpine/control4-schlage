@@ -39,7 +39,9 @@ The low-battery push notifications from Schlage Account are unchanged.
 - A Control4 lock or unlock counts as confirmed only when the lock reports the
   position it asked for; otherwise it shows why it failed, or **expired** after
   70 seconds.
-- A second Toggle tap before the lock has moved reverses the first, as before.
+- Toggle acts on the state Navigator shows. Schlage takes a few seconds to
+  report a change, so a second tap in that time repeats the first rather than
+  reversing it, as it did before.
 - A change made at the door or in Schlage Home is reported to Control4 as made
   by **Schlage Home**.
 - After a lock reconnects, it shows its state without reporting a change that
