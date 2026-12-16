@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v0.10.17-8-gec2c01a
+_commit: v0.10.17-9-gdbbe841
 _src_path: https://github.com/finitelabs/control4-driver-template.git
 distributions:
 - oss
