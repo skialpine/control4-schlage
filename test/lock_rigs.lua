@@ -62,6 +62,7 @@ function rig.load(h, state)
         updated_at = 1,
         outcome = lock.outcome,
         intent = lock.intent,
+        reported = lock.reported,
       }),
     })
   end
@@ -81,9 +82,11 @@ function rig.load(h, state)
     elseif command == "LOCK_INTENT" and params.NONCE == lock.nonce and lock.online then
       local to = params.ACTION == "LOCK" and "locked" or "unlocked"
       lock.intent, lock.outcome = to == "locked" and "lock" or "unlock", "pending"
+      lock.reported = (lock.reported or 0) + 1
       later(ANSWER_MS, snapshot)
       later(TURN_MS, function()
         lock.bolt, lock.outcome = to, "confirmed"
+        lock.reported = lock.reported + 1
         snapshot()
       end)
     elseif command == "MANAGEMENT_READ" and params.NONCE == lock.nonce then

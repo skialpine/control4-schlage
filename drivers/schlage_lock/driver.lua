@@ -93,7 +93,7 @@ function Adapter:send(cmd)
     return lock:answered(cmd.id, "refused", "the driver is not started")
   end
   local state = companion.state
-  self.pending = { id = cmd.id, intent = cmd.op, before = (state.outcome or "") .. "/" .. (state.intent or "") }
+  self.pending = { id = cmd.id, intent = cmd.op, before = Adapter.said(state) }
   C4:SendToProxy(Registry.INPUT, "LOCK_INTENT", {
     CHILD = tostring(C4:GetDeviceID()),
     NONCE = companion.subscription,
@@ -107,6 +107,13 @@ function Adapter:refresh()
   end
 end
 
+--- What the account last said of a command: its outcome, intent and count of outcomes reported.
+--- @param state table
+--- @return string
+function Adapter.said(state)
+  return table.concat({ state.outcome or "", state.intent or "", tostring(state.reported or "") }, "/")
+end
+
 --- The command's outcome, as the account reported it with `state`.
 --- @param state table
 function Adapter:outcome(state)
@@ -115,7 +122,7 @@ function Adapter:outcome(state)
     return
   end
   local outcome = state.outcome or "none"
-  if outcome .. "/" .. state.intent == pending.before then
+  if Adapter.said(state) == pending.before then
     -- The account has not taken this command yet: the outcome is the last one's.
     return
   end
@@ -248,13 +255,25 @@ lock = Lock.new(
   {
     api = 1,
     backend = "Schlage Home",
+    -- The account may hold a command 30 s behind Schlage's rate limit, then waits 30 s for the bolt: its own
+    -- outcome ends a command sooner.
+    windowMs = 70000,
     users = { pin = { min = 4, max = 8 }, nameMax = 64 },
   }
 )
 
 --- Programming from before the lock library: its events and conditionals are gone, so Composer doesn't offer
 --- ones that never fire. The release notes say what replaces each.
+local OLD_VARIABLES =
+  { "BOLT_STATE", "BATTERY_KNOWN", "LOW_BATTERY_STATE", "LAST_SUCCESSFUL_UPDATE", "REQUESTED_ACTION" }
+
 local function drop_old_programming()
+  -- ONLINE, JAMMED, BATTERY_PERCENT and COMMAND_OUTCOME carry on in the variables they were.
+  for _, name in ipairs(OLD_VARIABLES) do
+    if Variables and Variables[name] ~= nil then
+      C4:DeleteVariable(name)
+    end
+  end
   for key in pairs(Events:getEvents().schlage_lock or {}) do
     Events:deleteEvent("schlage_lock", key)
   end

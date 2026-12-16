@@ -33,7 +33,6 @@ end
 
 function Companion:refresh()
   local account = self.provider()
-  local same_account = account and account ~= 0 and account == self.account
   self.subscription, self.sequence = self.nonce(), 0
   self.state.online = false
   self.account = account
@@ -42,13 +41,10 @@ function Companion:refresh()
   if account and account ~= 0 then
     self.send(self.subscription)
   end
-  -- A keypad refusal may immediately request History on the new subscription.
-  if same_account then
-    for _, pending in pairs(interrupted) do
-      if pending.kind ~= "users_probe" then
-        pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
-      end
-    end
+  -- Every interrupted request is answered, after the new subscription is asked for, as an answer may make a
+  -- new request at once. A keypad change may have happened.
+  for _, pending in pairs(interrupted) do
+    pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
   end
 end
 
@@ -162,6 +158,7 @@ function Companion:take(source, nonce, data)
   }
   state.outcome = outcomes[data.outcome] and data.outcome or "none"
   state.intent = (data.intent == "lock" or data.intent == "unlock") and data.intent or ""
+  state.reported = tonumber(data.reported)
   if type(data.id) == "string" and type(data.scope) == "string" then
     if self.identity.id ~= data.id or self.identity.scope ~= data.scope then
       self.identity = { id = data.id, scope = data.scope }

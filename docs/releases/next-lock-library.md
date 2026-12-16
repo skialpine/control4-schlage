@@ -10,25 +10,23 @@ do saved credentials, the selected lock, and Navigator connections.
 
 ## Composer programming to redo
 
-Programming that used the old Schlage Lock events, conditions, or variables must
-be rebuilt after updating. The old events and conditions are removed, so
-Composer no longer lists them.
+Programming that used the old Schlage Lock events, conditions, or deleted
+variables must be rebuilt after updating. The old events, conditions and
+variables are removed, so Composer no longer lists them.
 
-| Before                                                   | Now                                                                        |
-| -------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Events Online, Offline, Locked, Unlocked                 | The same names, under the lock's new events                                |
-| Event Jammed                                             | **Jammed**                                                                 |
-| Event Low Battery                                        | **Low battery**, at most once a day                                        |
-| Events Command Confirmed, Command Failed                 | **Command confirmed**, **Command failed**                                  |
-| Conditions online, locked, unlocked, jammed, low battery | The same conditions, under the lock's new conditions                       |
-| Variable `ONLINE`                                        | `ONLINE`, now a true/false variable                                        |
-| Variable `BOLT_STATE`                                    | `LOCK_STATE`                                                               |
-| Variable `JAMMED`                                        | `JAMMED`, now a true/false variable                                        |
-| Variable `BATTERY_PERCENT`                               | `BATTERY_PERCENT`, now a number                                            |
-| Variable `BATTERY_KNOWN`                                 | `BATTERY_PERCENT` is `-1` until Schlage reports a battery                  |
-| Variable `LOW_BATTERY_STATE`                             | `LOW_BATTERY`, true or false                                               |
-| Variable `COMMAND_OUTCOME`                               | `COMMAND_OUTCOME`: `pending`, `confirmed`, `failed: <reason>` or `expired` |
-| Variables `LAST_SUCCESSFUL_UPDATE`, `REQUESTED_ACTION`   | Removed. **Last Update** in Properties shows the last report.              |
+| Before                                                   | Now                                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Events Online, Offline, Locked, Unlocked                 | The same names, under the lock's new events                                           |
+| Event Jammed                                             | **Jammed**                                                                            |
+| Event Low Battery                                        | **Low battery**, at most once a day                                                   |
+| Events Command Confirmed, Command Failed                 | **Command confirmed**, **Command failed**                                             |
+| Conditions online, locked, unlocked, jammed, low battery | The same conditions, under the lock's new conditions                                  |
+| Variable `ONLINE`, `JAMMED`, `BATTERY_PERCENT`           | Unchanged, and programming that uses them keeps working                               |
+| Variable `COMMAND_OUTCOME`                               | Unchanged; its values are now `pending`, `confirmed`, `failed: <reason>` or `expired` |
+| Variable `BOLT_STATE`                                    | Deleted. Use `LOCK_STATE`                                                             |
+| Variable `BATTERY_KNOWN`                                 | Deleted. `BATTERY_PERCENT` is `-1` until Schlage reports a battery                    |
+| Variable `LOW_BATTERY_STATE`                             | Deleted. Use `LOW_BATTERY`, true or false                                             |
+| Variables `LAST_SUCCESSFUL_UPDATE`, `REQUESTED_ACTION`   | Deleted. **Last Update** in Properties shows the last report                          |
 
 The **Bolt State** property is now **Lock State**, and **User Codes Status** is
 now **User Codes**. **Last Command Result** shows what the last user change did,
@@ -39,7 +37,9 @@ The low-battery push notifications from Schlage Account are unchanged.
 ## Other changes
 
 - A Control4 lock or unlock counts as confirmed only when the lock reports the
-  position it asked for within 30 seconds; otherwise it shows **expired**.
+  position it asked for; otherwise it shows why it failed, or **expired** after
+  70 seconds.
+- A second Toggle tap before the lock has moved reverses the first, as before.
 - A change made at the door or in Schlage Home is reported to Control4 as made
   by **Schlage Home**.
 - After a lock reconnects, it shows its state without reporting a change that

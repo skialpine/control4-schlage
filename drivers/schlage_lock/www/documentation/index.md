@@ -62,7 +62,7 @@ reported as locked does not tell you whether the door is closed.
 | **pending**          | Wait for the lock to report its position.                                                                                    |
 | **confirmed**        | Schlage reported the requested bolt position.                                                                                |
 | **failed:** a reason | Act on the reason: check the lock and door if it jammed, or **Driver Status**, the lock selection and the account's sign-in. |
-| **expired**          | The lock didn't get there in 30 seconds. Check the bolt in Schlage Home or at the door before trying again.                  |
+| **expired**          | The lock didn't get there in 70 seconds. Check the bolt in Schlage Home or at the door before trying again.                  |
 
 If a lock is offline or missing, check it in Schlage Home, run **Discover
 Locks** on the account, and use **Refresh Available Locks** on the companion.

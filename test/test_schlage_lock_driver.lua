@@ -2,8 +2,9 @@ require("c4_shim")
 local T = require("testlib")
 local messages, properties, variables, added, provider = {}, {}, {}, {}, 42
 local in_init, early_updates = false, {}
+-- Restoring saved values may set variables in Init; nothing else is published there.
 local function record_update(api, name)
-  if in_init then
+  if in_init and api ~= "SetVariable" then
     early_updates[#early_updates + 1] = api .. ":" .. name
   end
 end
@@ -25,8 +26,16 @@ end
 function C4:AddVariable(name, value, kind, readonly)
   added[#added + 1] = { name = name, kind = kind, readonly = readonly, in_init = in_init }
   variables[name] = value
+  Variables[name] = value
   return true
 end
+local deleted = {}
+function C4:DeleteVariable(name)
+  deleted[#deleted + 1] = name
+  Variables[name] = nil
+end
+-- What the driver before the lock library left in Director.
+Variables.BOLT_STATE, Variables.REQUESTED_ACTION = "locked", "unlock"
 function C4:SetVariable(name, value)
   record_update("SetVariable", name)
   variables[name] = value
@@ -72,6 +81,8 @@ T.eq("companion Init publishes no properties", early_updates, {})
 T.eq("a new driver has no variables to restore in Init", #added, 0)
 T.eq("no network or proxy operation during Init", #messages, 0)
 OnDriverLateInit("DIT_ADDING")
+table.sort(deleted)
+T.eq("the old driver's removed variables are deleted", deleted, { "BOLT_STATE", "REQUESTED_ACTION" })
 T.eq("the lock library's variables are registered", #added, 8)
 T.truthy("programming state is read-only", added[1].readonly)
 T.eq(
@@ -101,8 +112,12 @@ T.eq("startup asks its account for public state", last("REFRESH_STATE").binding,
 local nonce = last("REFRESH_STATE").params.NONCE
 local JSON = require("JSON")
 local sequence = 0
+local reported = 0
 local function handoff(bolt, connected, battery, low, outcome, intent)
   sequence = sequence + 1
+  if outcome then
+    reported = reported + 1
+  end
   ExecuteCommand("SCHLAGE_SNAPSHOT", {
     SOURCE = "42",
     NONCE = nonce,
@@ -121,6 +136,7 @@ local function handoff(bolt, connected, battery, low, outcome, intent)
       low_battery = low,
       updated_at = 1,
       outcome = outcome or "none",
+      reported = reported,
       intent = intent or "",
       CAT = "sentinel-CAT",
       PIN = "sentinel-PIN",
@@ -202,6 +218,17 @@ T.eq("lock accepted", last("LOCK_INTENT").params.ACTION, "LOCK")
 handoff("locked", true, 87, false, "confirmed", "lock")
 ReceivedFromProxy(5001, "TOGGLE")
 T.eq("a toggle of a locked lock asks the account to unlock", last("LOCK_INTENT").params.ACTION, "UNLOCK")
+ReceivedFromProxy(5001, "TOGGLE")
+T.eq("a second tap before the lock moves reverses it", last("LOCK_INTENT").params.ACTION, "LOCK")
+handoff("locked", true, 87, false, "confirmed", "lock")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("locked", true, 87, false, "rejected: offline", "unlock")
+T.eq("a rejection fails the command", var("COMMAND_OUTCOME"), "failed: Schlage refused it: offline")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("locked", true, 87, false, "rejected: offline", "unlock")
+T.eq("the same rejection again fails it again", var("COMMAND_OUTCOME"), "failed: Schlage refused it: offline")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("locked", true, 87, false, "pending", "unlock")
 handoff("unlocked", true, 87, false, "confirmed", "unlock")
 
 T.section("The real lock driver sends PINs only through the secret Users notification")
@@ -379,7 +406,7 @@ end
 in_init = true
 OnDriverInit("DIT_STARTUP")
 in_init = false
-T.eq("startup Init publishes no properties, lists, or variable values", early_updates, {})
+T.eq("startup Init publishes no properties or lists", early_updates, {})
 OnDriverLateInit("DIT_STARTUP")
 catalog_reply()
 T.contains("available locks are actual Properties dropdown options", menus.Lock.choices, "Front Door,Garage Door")
@@ -440,7 +467,7 @@ local old_message_count = #messages
 in_init = true
 OnDriverInit("DIT_UPDATING")
 in_init = false
-T.eq("live companion Init publishes no properties, lists, or variable values", early_updates, {})
+T.eq("live companion Init publishes no properties or lists", early_updates, {})
 T.eq("live companion Init sends no proxy messages", #messages, old_message_count)
 OnDriverLateInit("DIT_UPDATING")
 local capabilities = {}
