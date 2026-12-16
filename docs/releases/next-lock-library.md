@@ -18,7 +18,7 @@ variables are removed, so Composer no longer lists them.
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Events Online, Offline                                   | The same names, under the lock's new events                                           |
 | Events Locked, Unlocked                                  | The Lock's own **Locked** and **Unlocked** (or their Manually and Proxy forms)        |
-| Event Jammed                                             | **Jammed**                                                                            |
+| Event Jammed                                             | The Lock's own **Fault**                                                              |
 | Event Low Battery                                        | **Low battery**, at most once a day                                                   |
 | Events Command Confirmed, Command Failed                 | **Command confirmed**, **Command failed**                                             |
 | Conditions online, locked, unlocked, jammed, low battery | The same conditions, under the lock's new conditions                                  |
