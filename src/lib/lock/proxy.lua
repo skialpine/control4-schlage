@@ -5,10 +5,14 @@ require("lib.utils")
 local LockProxy = {}
 LockProxy.__index = LockProxy
 
+-- The proxy's LockStatus variable.
+local LOCK_STATUS_VARIABLE = 1000
+
 --- @class LockProxy
 --- @field binding integer
 --- @field relay integer|nil
---- @field told { online: boolean|nil, band: string|nil, relay: string|nil, caps: table<string, string> }
+--- @field silent boolean|nil The driver is going away: nothing more is sent.
+--- @field told { online: boolean|nil, band: string|nil, relay: string|nil, status: string|nil, caps: table<string, string> }
 
 --- @param binding integer
 --- @param relay integer|nil
@@ -21,6 +25,9 @@ end
 --- @param command string
 --- @param params table
 function LockProxy:_notify(command, params)
+  if self.silent then
+    return
+  end
   C4:SendToProxy(self.binding, command, params, "NOTIFY")
 end
 
@@ -29,10 +36,24 @@ function LockProxy:forget()
   self.told = { caps = {} }
 end
 
+--- Read the status the proxy shows, as a load finds it: a driver update keeps it, and a Director restart leaves
+--- it empty.
+function LockProxy:readShown()
+  local ok, shown = pcall(function()
+    return C4:GetDeviceVariable(C4:GetProxyDevices(), LOCK_STATUS_VARIABLE)
+  end)
+  self.told.status = ok and type(shown) == "string" and shown ~= "" and shown:lower() or nil
+end
+
 --- The lock's status. `initialize` sets it without a change: the first after start or reconnection, or a loss.
+--- Every LOCK_STATUS_INITIALIZE adds a History entry, so one the proxy already shows is not sent.
 --- @param initialize boolean
 --- @param params table LOCK_STATUS, and LAST_ACTION_DESCRIPTION, MANUAL and SOURCE as known.
 function LockProxy:status(initialize, params)
+  if initialize and self.told.status == params.LOCK_STATUS then
+    return
+  end
+  self.told.status = params.LOCK_STATUS
   self:_notify(initialize and "LOCK_STATUS_INITIALIZE" or "LOCK_STATUS_CHANGED", params)
 end
 
@@ -72,7 +93,7 @@ function LockProxy:relayState(status, transition)
     return
   end
   local state = status == "locked" and "CLOSED" or status == "unlocked" and "OPENED" or nil
-  if state == nil or (transition and self.told.relay == state) then
+  if self.silent or state == nil or (transition and self.told.relay == state) then
     return
   end
   self.told.relay = state

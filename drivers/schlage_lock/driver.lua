@@ -480,6 +480,11 @@ function ExecuteCommand(command, params)
 end
 
 function OnDriverDestroyed()
+  -- The lock library tells and fires nothing more, so a driver update leaves the proxy showing the lock's status
+  -- rather than a loss that would cost the next load a History entry.
+  if lock then
+    lock:stop()
+  end
   update_settings = nil
   if selection then
     selection.alive = false
@@ -500,7 +505,6 @@ function OnDriverDestroyed()
   end
   if companion then
     companion:cancel_management()
-    lock:lost()
   end
   companion = nil
 end

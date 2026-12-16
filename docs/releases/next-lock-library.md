@@ -16,7 +16,8 @@ variables are removed, so Composer no longer lists them.
 
 | Before                                                   | Now                                                                                   |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Events Online, Offline, Locked, Unlocked                 | The same names, under the lock's new events                                           |
+| Events Online, Offline                                   | The same names, under the lock's new events                                           |
+| Events Locked, Unlocked                                  | The Lock's own **Locked** and **Unlocked** (or their Manually and Proxy forms)        |
 | Event Jammed                                             | **Jammed**                                                                            |
 | Event Low Battery                                        | **Low battery**, at most once a day                                                   |
 | Events Command Confirmed, Command Failed                 | **Command confirmed**, **Command failed**                                             |
@@ -45,6 +46,7 @@ The low-battery push notifications from Schlage Account are unchanged.
 - A change made at the door or in Schlage Home is reported to Control4 as made
   by **Schlage Home**.
 - After a lock reconnects, it shows its state without reporting a change that
-  didn't happen.
+  didn't happen, and a driver update no longer adds a History entry or fires
+  **Offline**.
 - A refused user change explains itself in History for a day, alongside the
   lock's activity.

@@ -73,12 +73,13 @@ first.
 
 ## Composer programming
 
-The lock provides **Online**, **Offline**, **Locked**, **Unlocked**, **Jammed**,
-**Low battery** (at most once a day), **Command confirmed** and **Command
-failed** events. **Code used** is listed too, but Schlage doesn't report code
-uses, so it never fires. Use the conditions to check whether the lock is online,
-locked, unlocked, jammed, or low on battery. Lock and battery conditions require
-current online status.
+For a lock or unlock, use the Lock's own **Locked** and **Unlocked** events,
+with their **Manually** and **Proxy** forms. The driver adds **Online**,
+**Offline**, **Jammed**, **Low battery** (at most once a day), **Command
+confirmed** and **Command failed** events. **Code used** is listed too, but
+Schlage doesn't report code uses, so it never fires. Use the conditions to check
+whether the lock is online, locked, unlocked, jammed, or low on battery. Lock
+and battery conditions require current online status.
 
 | Variable           | Use                                                   |
 | ------------------ | ----------------------------------------------------- |
