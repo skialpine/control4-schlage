@@ -16,13 +16,15 @@ local LIGHT = "example_light.c4z"
 local KITCHEN, OFFICE = 10, 11
 local OTHER_HUB = 200
 
-local refreshed, shown = 0, {}
+local refreshed, shown, given = 0, {}, {}
 function RefreshNavs()
   refreshed = refreshed + 1
 end
 function C4:SendToDevice(id, command, params)
   if command == "SET_DEVICE_HIDDEN_STATE" then
     shown[#shown + 1] = string.format("%d %d %s", id, params.DEVICE_ID, tostring(params.IS_HIDDEN))
+  elseif command == "SET_UPDATE_SETTING" then
+    given[#given + 1] = string.format("%d %s=%s", id, params.Name, params.Value)
   end
 end
 
@@ -59,7 +61,7 @@ local function project(devices)
   ShimSetRoom(KITCHEN)
   ShimSetDriverFiles({ LIGHT })
   companions:reset()
-  refreshed, shown = 0, {}
+  refreshed, shown, given = 0, {}, {}
 end
 
 --- A companion already in the project.
@@ -228,6 +230,29 @@ ShimAnswerAdds()
 ShimFireTimers()
 T.eq("both are added", done and done.added, 2)
 
+T.section("A new companion starts with this driver's update settings, and no other is sent them")
+project({ [500] = existing("Island", KITCHEN), [510] = existing("Pantry", KITCHEN) })
+Bind(ME, 5010, 500, 5002, "EXAMPLE_LIGHT")
+Properties["Automatic Updates"], Properties["Update Channel"] = "Off", "Prerelease"
+companions:setup({ need(5010), need(5011), need(5012), need(5013) }, { spares = "room" })
+ShimAnswerAdds()
+light = consumerOf(5012)
+table.sort(given)
+T.eq("as soon as it is added", given, {
+  string.format("%d Automatic Updates=Off", light),
+  string.format("%d Update Channel=Prerelease", light),
+})
+for _ = 1, 20 do
+  ShimAnswerAdds()
+  ShimFireTimers()
+end
+T.eq("the next one too", #given, 4)
+Properties["Update Channel"] = nil
+project()
+run({ need(5012) })
+T.eq("but for one this driver doesn't have", given, { string.format("%d Automatic Updates=Off", consumerOf(5012)) })
+Properties["Automatic Updates"] = nil
+
 T.section("A second setup while one runs is refused")
 project()
 local refused
@@ -247,8 +272,66 @@ local function lights()
   return n
 end
 
+T.section("'wanted' is asked just before each add, and a need it turns down is passed over")
+project({ [500] = existing("Island", KITCHEN), [510] = existing("Pantry", KITCHEN) })
+Bind(ME, 5010, 500, 5002, "EXAMPLE_LIGHT")
+local needs = {}
+for i, name in ipairs({ "Island", "Pantry", "Porch", "Desk", "Stairs", "Hall" }) do
+  needs[i] = need(5009 + i, name)
+  needs[i].spot = name:lower()
+end
+local asked, steps = {}, {}
+result = run(needs, {
+  spares = "room",
+  wanted = function(asking)
+    asked[#asked + 1] = string.format("%s with %d in the project", asking.spot, lights())
+    return asking.spot ~= "porch" and asking.spot ~= "hall"
+  end,
+  progress = function(at, total)
+    steps[#steps + 1] = string.format("%d/%d", at, total)
+  end,
+})
+T.eq("it is asked for each need about to get a new one, after the add before it", asked, {
+  "porch with 2 in the project",
+  "desk with 2 in the project",
+  "stairs with 3 in the project",
+  "hall with 4 in the project",
+})
+T.eq("the others get their companions, and nothing counts as failed", result, {
+  kept = 1,
+  rebound = 0,
+  spares = 1,
+  added = 2,
+  unwanted = 2,
+  failed = 0,
+  missing = {},
+})
+T.truthy("the ones wanted are bound", consumerOf(5013) and consumerOf(5014))
+T.eq("the ones turned down have nothing", consumerOf(5012) or consumerOf(5015), nil)
+T.eq("nothing was added for them", lights(), 4)
+T.eq("progress counts every need", steps, { "1/6", "2/6", "3/6", "4/6", "5/6", "6/6" })
+result = run({ need(5012, "Porch") })
+T.eq("a later setup that wants it adds it", result and result.added, 1)
+
+T.section("'wanted' is not asked again for a driver file the controller doesn't have")
+project()
+ShimSetDriverFiles({})
+asked = {}
+result = run({ need(5012), need(5013) }, {
+  wanted = function(asking)
+    asked[#asked + 1] = asking.binding
+    return true
+  end,
+})
+T.eq("it is asked for the first only", asked, { 5012 })
+T.eq("the file is reported missing, and no need as not wanted", result and { result.missing, result.unwanted }, {
+  { LIGHT },
+  0,
+})
+
 T.section("An add that answers after its timeout fails, the next goes on, and the late one takes its binding")
 project()
+Properties["Automatic Updates"] = "Off"
 done = nil
 companions:setup({ need(5012), need(5013) }):next(function(r)
   done = r
@@ -261,6 +344,13 @@ T.eq("one failed and one was added", done and { done.failed, done.added }, { 1, 
 light = consumerOf(5012)
 T.truthy("the late one is bound to the first binding", light)
 T.truthy("and shown only in its room", light and shownOnlyInKitchen(light + 1))
+table.sort(given)
+local other = consumerOf(5013)
+T.eq("both start with this driver's update settings", given, {
+  string.format("%d Automatic Updates=Off", math.min(light, other)),
+  string.format("%d Automatic Updates=Off", math.max(light, other)),
+})
+Properties["Automatic Updates"] = nil
 result = run({ need(5012), need(5013) })
 T.eq("a second setup keeps both", result and { result.kept, result.added }, { 2, 0 })
 T.eq("the project has two", lights(), 2)
@@ -422,15 +512,17 @@ C4.FileWrite = write
 restore()
 restore = store({ stored = "older package", running = "20261101", carried = CARRIED, version = "20261125" })
 tcp = F.captureTcpClient()
-local writes = 0
-C4.FileWrite = function(...)
-  writes = writes + 1
-  if writes == 1 then
+C4.FileWrite = function(self, fh, count, data)
+  if data == CARRIED then
     return -1
   end
-  return write(...)
+  return write(self, fh, count, data)
 end
-T.eq("with an older copy, the install is refused", install(), "failed to write " .. LIGHT)
+T.eq(
+  "with an older copy, the install is refused",
+  install(),
+  "failed to write " .. LIGHT .. "; the old file was put back"
+)
 T.eq("the older copy is put back", ShimFiles("C4Z_ROOT")[LIGHT], "older package")
 T.eq("no update is asked for", updatesSent(tcp), 0)
 C4.FileWrite = write

@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 75
 
     steps:
-      # Only the Build run this tag push started stamps the tag's date as the .c4z
+      # Only the Build run this tag push started stamps the tag's numeric version as the .c4z
       # version; a main-push run of the same commit stamps the day it ran.
       - name: Wait for build and download oss artifacts
         run: |
@@ -51,7 +51,7 @@ jobs:
           WAIT_MINUTES: 60
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           generate_release_notes: true
           # New builds always start as prereleases, even if a tag lacks a suffix.

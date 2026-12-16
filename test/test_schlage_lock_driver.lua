@@ -25,6 +25,7 @@ end
 function C4:AddVariable(name, value, kind, readonly)
   added[#added + 1] = { name = name, kind = kind, readonly = readonly, in_init = in_init }
   variables[name] = value
+  return true
 end
 function C4:SetVariable(name, value)
   record_update("SetVariable", name)
@@ -57,16 +58,22 @@ local function count(command)
   end
   return n
 end
+local values = require("lib.values")
+-- A lock variable's value, as lib.values holds it.
+local function var(name)
+  local record = values:getValue(name)
+  return record and record.value
+end
 dofile("drivers/schlage_lock/driver.lua")
 in_init = true
 OnDriverInit("DIT_ADDING")
 in_init = false
 T.eq("companion Init publishes no properties", early_updates, {})
-T.eq("all programming variables registered during Init", #added, 9)
-T.truthy("programming state is read-only", added[1].readonly)
-T.truthy("companion variable registration stays in Init", added[1].in_init)
+T.eq("a new driver has no variables to restore in Init", #added, 0)
 T.eq("no network or proxy operation during Init", #messages, 0)
 OnDriverLateInit("DIT_ADDING")
+T.eq("the lock library's variables are registered", #added, 8)
+T.truthy("programming state is read-only", added[1].readonly)
 T.eq(
   "driver installs strict Ultra redaction",
   require("lib.redact").forLog({ pin = "PRIVATE_PIN" }).pin,
@@ -89,7 +96,7 @@ for _, mode in ipairs({ "Off", "Print", "Log", "Print and Log" }) do
   quiet("Ultra setting changes keep raw companion dumps off: " .. mode)
 end
 T.eq("structured companion Ultra logging remains available", require("lib.logging"):getLogLevel(), 6)
-T.eq("startup offline", variables.ONLINE, "0")
+T.eq("startup offline", var("ONLINE"), false)
 T.eq("startup asks its account for public state", last("REFRESH_STATE").binding, 5002)
 local nonce = last("REFRESH_STATE").params.NONCE
 local JSON = require("JSON")
@@ -129,32 +136,29 @@ T.eq(
 )
 T.eq("initial synchronization creates no native movement event", count("LOCK_STATUS_CHANGED"), 0)
 T.eq("initialization is not labeled as an external movement", last("LOCK_STATUS_INITIALIZE").params.MANUAL, nil)
-T.eq("online variable independent", variables.ONLINE, "1")
-T.eq("valid battery", variables.BATTERY_PERCENT, "88")
-T.eq("normal coarse battery", variables.LOW_BATTERY_STATE, "normal")
+T.eq("online variable independent", var("ONLINE"), true)
+T.eq("valid battery", var("BATTERY_PERCENT"), 88)
+T.eq("normal coarse battery", var("LOW_BATTERY"), false)
 handoff("locked", true, 87, false)
 T.eq("telemetry-only snapshots do not emit lock movement", count("LOCK_STATUS_CHANGED"), 0)
-T.eq("telemetry still updates independently", variables.BATTERY_PERCENT, "87")
+T.eq("telemetry still updates independently", var("BATTERY_PERCENT"), 87)
 ReceivedFromProxy(5001, "UNLOCK")
 T.eq("unlock goes through account binding", last("LOCK_INTENT").binding, 5002)
 T.eq("explicit unlock intent", last("LOCK_INTENT").params.ACTION, "UNLOCK")
 T.eq("command is scoped to current subscription", last("LOCK_INTENT").params.NONCE, nonce)
-T.eq("request does not change reported bolt", variables.BOLT_STATE, "locked")
+T.eq("request does not change reported state", var("LOCK_STATE"), "locked")
 T.eq("request alone does not notify a successful movement", count("LOCK_STATUS_CHANGED"), 0)
+T.eq("the command waits", var("COMMAND_OUTCOME"), "pending")
 handoff("locked", true, 87, false, "pending", "unlock")
 handoff("unlocked", true, 87, false, "pending", "unlock")
 T.eq("reported unlock emits a live native state change", last("LOCK_STATUS_CHANGED").params.LOCK_STATUS, "unlocked")
+T.eq("the change is Control4's", last("LOCK_STATUS_CHANGED").params.SOURCE, "Control4")
 T.eq(
-  "native change supplies the Last Action description",
-  last("LOCK_STATUS_CHANGED").params.LAST_ACTION_DESCRIPTION,
-  "Reported lock state: unlocked"
-)
-T.eq("native change uses a fixed public source", last("LOCK_STATUS_CHANGED").params.SOURCE, "Schlage Home")
-T.eq(
-  "matching pending Control4 action uses the commanded notification path",
+  "matching Control4 command uses the commanded notification path",
   last("LOCK_STATUS_CHANGED").params.MANUAL,
-  false
+  "false"
 )
+T.eq("the command is confirmed", var("COMMAND_OUTCOME"), "confirmed")
 T.eq(
   "native update targets the lock proxy as a notification",
   { last("LOCK_STATUS_CHANGED").binding, last("LOCK_STATUS_CHANGED").kind },
@@ -163,13 +167,6 @@ T.eq(
 local before = count("LOCK_STATUS_CHANGED")
 handoff("unlocked", true, 87, false, "confirmed", "unlock")
 T.eq("duplicate observed position produces no duplicate movement", count("LOCK_STATUS_CHANGED"), before)
-OnBindingChanged(5001)
-T.eq(
-  "rebinding the native proxy initializes the current observed state",
-  last("LOCK_STATUS_INITIALIZE").params.LOCK_STATUS,
-  "unlocked"
-)
-T.eq("native proxy rebind creates no movement event", count("LOCK_STATUS_CHANGED"), before)
 handoff("locked", true, 87, false, "confirmed", "unlock")
 T.eq(
   "subsequent reported lock also emits a live native change",
@@ -179,27 +176,33 @@ T.eq(
 T.eq(
   "outside change is not attributed to the previous confirmed command",
   last("LOCK_STATUS_CHANGED").params.MANUAL,
-  true
+  "true"
 )
+T.eq("an outside change is Schlage Home's", last("LOCK_STATUS_CHANGED").params.SOURCE, "Schlage Home")
 handoff("unlocked", true, 87, false)
 T.eq(
   "outside change with no pending action uses the external notification path",
   last("LOCK_STATUS_CHANGED").params.MANUAL,
-  true
+  "true"
 )
-handoff("locked", true, 87, false, "pending", "lock")
-T.eq("a later matching Control4 lock uses the commanded path", last("LOCK_STATUS_CHANGED").params.MANUAL, false)
+ReceivedFromProxy(5001, "LOCK")
 handoff("unlocked", true, 87, false, "pending", "lock")
-T.eq("observed opposite position is not claimed as the pending target", last("LOCK_STATUS_CHANGED").params.MANUAL, true)
-handoff("locked", true, 87, false, "unconfirmed", "lock")
-T.eq("expired command result cannot own a later observed change", last("LOCK_STATUS_CHANGED").params.MANUAL, true)
+handoff("locked", true, 87, false, "pending", "lock")
+T.eq("a later matching Control4 lock uses the commanded path", last("LOCK_STATUS_CHANGED").params.MANUAL, "false")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("locked", true, 87, false, "unconfirmed", "unlock")
+T.eq("an unconfirmed command fails", var("COMMAND_OUTCOME"), "failed: Schlage did not confirm it")
+handoff("unlocked", true, 87, false, "unconfirmed", "unlock")
+T.eq("a failed command cannot own a later observed change", last("LOCK_STATUS_CHANGED").params.MANUAL, "true")
 before = count("LOCK_INTENT")
 ReceivedFromProxy(5002, "LOCK")
 T.eq("wrong proxy binding is ignored", count("LOCK_INTENT"), before)
 ReceivedFromProxy(5001, "LOCK")
 T.eq("lock accepted", last("LOCK_INTENT").params.ACTION, "LOCK")
+handoff("locked", true, 87, false, "confirmed", "lock")
 ReceivedFromProxy(5001, "TOGGLE")
-T.eq("known toggle routed to authoritative account", last("LOCK_INTENT").params.ACTION, "TOGGLE")
+T.eq("a toggle of a locked lock asks the account to unlock", last("LOCK_INTENT").params.ACTION, "UNLOCK")
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
 
 T.section("The real lock driver sends PINs only through the secret Users notification")
 ReceivedFromProxy(5001, "REQUEST_USERS")
@@ -213,7 +216,13 @@ local ok, failure, trace = T.capture(function()
     REQUEST = users_request.REQUEST,
     JSON = JSON:encode({
       rows = {
-        { id = "synthetic-code", name = "Guest", enabled = true, pin = "067842", revision = "synthetic-revision" },
+        {
+          id = "synthetic-code",
+          name = "Guest",
+          enabled = true,
+          pin = "067842",
+          revision = "synthetic-revision",
+        },
       },
     }),
   })
@@ -241,6 +250,20 @@ local dispatched = T.capture(function()
   ReceivedFromProxy(5001, "EDIT_USER", incoming)
 end)
 T.truthy("native edit dispatches", dispatched)
+-- The edit reads the user as Schlage has them now, to send only what changed.
+local fresh_read = last("MANAGEMENT_READ").params
+T.eq("the edit reads the users first", fresh_read.KIND, "users")
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = fresh_read.NONCE,
+  KIND = fresh_read.KIND,
+  REQUEST = fresh_read.REQUEST,
+  JSON = JSON:encode({
+    rows = {
+      { id = "synthetic-code", name = "Guest", enabled = true, pin = "067842", revision = "synthetic-revision" },
+    },
+  }),
+})
 local routed = last("SCHLAGE_KEYPAD_CHANGE")
 T.eq("the PIN command targets only the bound account", routed.device, 42)
 T.eq("the PIN command disables Director command logging", routed.log_command, false)
@@ -285,35 +308,33 @@ ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
 T.eq("a stale Users reply cannot replace the updated PIN", count("USERS"), before_list)
 
 T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
+handoff("locked", true, 0, true)
+T.eq("zero battery remains known", var("BATTERY_PERCENT"), 0)
+T.eq("and low", var("LOW_BATTERY"), true)
 local movement_count = count("LOCK_STATUS_CHANGED")
 handoff("locked", false, 0, true)
-T.eq("disconnect with unchanged position creates no movement event", count("LOCK_STATUS_CHANGED"), movement_count)
-T.eq("disconnection with unchanged bolt is reported", last("ONLINE_CHANGED").params.STATE, false)
-T.eq("disconnection does not move bolt", variables.BOLT_STATE, "locked")
-T.eq("zero battery remains known", { variables.BATTERY_PERCENT, variables.BATTERY_KNOWN }, { "0", "1" })
+T.eq("disconnect creates no movement event", count("LOCK_STATUS_CHANGED"), movement_count)
+T.eq("disconnection is reported", last("ONLINE_CHANGED").params.STATE, "false")
+T.eq("a disconnected lock's state is unknown", last("LOCK_STATUS_INITIALIZE").params.LOCK_STATUS, "unknown")
+T.eq("ONLINE false", var("ONLINE"), false)
 before = count("LOCK_INTENT")
 ReceivedFromProxy(5001, "UNLOCK")
 T.eq("offline command does not leave driver", count("LOCK_INTENT"), before)
-T.eq("offline outcome visible", variables.COMMAND_OUTCOME, "rejected: offline")
+T.eq("offline outcome visible", var("COMMAND_OUTCOME"), "failed: the lock is offline")
 handoff("unknown", true)
-T.eq(
-  "missing battery is explicitly unknown",
-  { variables.BATTERY_PERCENT, variables.BATTERY_KNOWN, variables.LOW_BATTERY_STATE },
-  { "-1", "0", "unknown" }
-)
-T.eq("unknown bolt reports unknown proxy status", last("LOCK_STATUS_CHANGED").params.LOCK_STATUS, "unknown")
-T.eq("unknown position is not labeled as an external movement", last("LOCK_STATUS_CHANGED").params.MANUAL, false)
+T.eq("a report without battery keeps the last reading", var("BATTERY_PERCENT"), 0)
+T.eq("unknown bolt reports unknown proxy status", last("LOCK_STATUS_INITIALIZE").params.LOCK_STATUS, "unknown")
 before = count("LOCK_INTENT")
 ReceivedFromProxy(5001, "TOGGLE")
 T.eq("unknown-state toggle rejected", count("LOCK_INTENT"), before)
 handoff("jammed", true)
 T.eq("jam uses standard fault proxy status", last("LOCK_STATUS_CHANGED").params.LOCK_STATUS, "fault")
-T.eq("fault is not labeled as an external locked/unlocked movement", last("LOCK_STATUS_CHANGED").params.MANUAL, false)
-T.eq("jam available for programming", variables.JAMMED, "1")
-T.excludes("raw cloud secrets never enter programming state", JSON:encode(variables), "sentinel")
+T.eq("fault is not labeled as an external locked/unlocked movement", last("LOCK_STATUS_CHANGED").params.MANUAL, nil)
+T.eq("jam available for programming", var("JAMMED"), true)
+T.excludes("raw cloud secrets never enter programming state", JSON:encode(values:getValues()), "sentinel")
 provider = 0
 OnBindingChanged(5002)
-T.eq("unbinding immediately offline", variables.ONLINE, "0")
+T.eq("unbinding immediately offline", var("ONLINE"), false)
 OnDriverDestroyed()
 T.section("Properties dropdown selects and safely changes the physical lock")
 C4:PersistDeleteValue("SchlageIdentity")
@@ -389,7 +410,7 @@ local function menu_snapshot(id)
   })
 end
 menu_snapshot("front")
-T.eq("selected physical lock becomes online", variables.ONLINE, "1")
+T.eq("selected physical lock becomes online", var("ONLINE"), true)
 T.eq(
   "restart initializes the native proxy instead of replaying movement",
   last("LOCK_STATUS_INITIALIZE").params.LOCK_STATUS,
@@ -399,15 +420,15 @@ movement_count = count("LOCK_STATUS_CHANGED")
 Properties.Lock = "Garage Door"
 OnPropertyChanged("Lock")
 T.truthy("changing selection releases old pending work", sent("SCHLAGE_RELEASE_LOCK"))
-T.eq("changing selection immediately offline", variables.ONLINE, "0")
+T.eq("changing selection immediately offline", var("ONLINE"), false)
 catalog_reply()
 T.eq("new dropdown choice targets garage", sent("SCHLAGE_SELECT_LOCK").ID, "garage")
 provider = 42
 OnBindingChanged(5002)
 menu_snapshot("front")
-T.eq("old lock cannot reactivate companion after reselection", variables.ONLINE, "0")
+T.eq("old lock cannot reactivate companion after reselection", var("ONLINE"), false)
 menu_snapshot("garage")
-T.eq("only selected new lock can restore online", variables.ONLINE, "1")
+T.eq("only selected new lock can restore online", var("ONLINE"), true)
 T.eq(
   "physical lock reassignment initializes its reported state",
   last("LOCK_STATUS_INITIALIZE").params.LOCK_STATUS,
@@ -436,7 +457,7 @@ T.eq("upgrade resets persisted History and Users capabilities on the native lock
   can_edit_user = "False",
   can_edit_user_pin = "False",
 })
-T.eq("LateInit publishes companion offline until a fresh snapshot", variables.ONLINE, "0")
+T.eq("LateInit publishes companion offline until a fresh snapshot", var("ONLINE"), false)
 ExecuteCommand("SCHLAGE_SNAPSHOT", {
   SOURCE = "42",
   NONCE = old_nonce,
@@ -449,7 +470,7 @@ ExecuteCommand("SCHLAGE_SNAPSHOT", {
     bolt = "unlocked",
   }),
 })
-T.eq("pre-update companion snapshot cannot reactivate a new instance", variables.ONLINE, "0")
+T.eq("pre-update companion snapshot cannot reactivate a new instance", var("ONLINE"), false)
 T.eq("reinitialization does not replay movement events", count("LOCK_STATUS_CHANGED"), movement_count)
 OnDriverDestroyed()
 T.finish()

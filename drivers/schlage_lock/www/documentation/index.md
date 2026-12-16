@@ -31,9 +31,8 @@ recent activity reported by Schlage. History depends on Schlage cloud access.
 
 **Users** shows each code's name, enabled status, and current PIN when Schlage
 returns it. Anyone who can open this screen can see its PINs. Reopen **Manage
-Lock** to fetch the current list. If the list is missing, check **User Codes
-Status** in the Schlage Lock's **Properties** and run **Actions → Refresh
-State**.
+Lock** to fetch the current list. If the list is missing, check **User Codes**
+in the Schlage Lock's **Properties** and run **Actions → Refresh State**.
 
 Use **+** to add a user, or open an existing user to rename it, change its PIN,
 turn the code on or off, or delete it. Use four to eight digits, or the
@@ -42,8 +41,9 @@ user on the same lock is rejected, even if that user's code is disabled. An edit
 with an empty PIN keeps the current PIN.
 
 Changes require an online lock and an account with permission to manage codes.
-If Control4 reports a failure, open **History** to see the reason. If the change
-could not be confirmed, check Schlage Home before trying again.
+If Control4 reports a failure, open **History** or check **Last Command Result**
+in **Properties** for the reason. If the change could not be confirmed, check
+Schlage Home before trying again.
 
 Use Schlage Home to view or change schedules and use notifications. Navigator
 displays **Always** as its default label even for a code with a schedule. The
@@ -52,18 +52,17 @@ edit. Schedule controls in Control4 do not change Schlage's schedule.
 
 ## Check status and troubleshoot
 
-**Properties** shows the reported bolt position, battery reading, and **Last
-Update** in controller local time. **Not provided** means Schlage didn't supply
-a reading. **Offline** means the driver can't report current status. A bolt
+**Properties** shows the reported **Lock State**, battery reading, and **Last
+Update** in controller local time. **Unknown** means Schlage didn't supply a
+reading. **Offline** means the driver can't report current status. A bolt
 reported as locked does not tell you whether the door is closed.
 
-| Command outcome                             | What to do                                                                                        |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Queued** or **Pending**                   | Wait for the lock to report its position.                                                         |
-| **Confirmed**                               | Schlage reported the requested bolt position.                                                     |
-| **Unconfirmed**                             | Check the bolt in Schlage Home or at the door before trying again.                                |
-| **Fault** or **Jammed**                     | Check the lock and door alignment before operating it again.                                      |
-| **Rejected**, **Expired**, or **Cancelled** | Check **Driver Status**, the saved lock selection, and the account's sign-in before trying again. |
+| Command Outcome      | What to do                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **pending**          | Wait for the lock to report its position.                                                                                    |
+| **confirmed**        | Schlage reported the requested bolt position.                                                                                |
+| **failed:** a reason | Act on the reason: check the lock and door if it jammed, or **Driver Status**, the lock selection and the account's sign-in. |
+| **expired**          | The lock didn't get there in 30 seconds. Check the bolt in Schlage Home or at the door before trying again.                  |
 
 If a lock is offline or missing, check it in Schlage Home, run **Discover
 Locks** on the account, and use **Refresh Available Locks** on the companion.
@@ -73,21 +72,22 @@ Control4 Toggle needs a known bolt position.
 ## Composer programming
 
 The lock provides **Online**, **Offline**, **Locked**, **Unlocked**, **Jammed**,
-**Low Battery**, **Command Confirmed**, and **Command Failed** events. Use the
-conditions to check whether the lock is online, locked, unlocked, jammed, or low
-on battery. Lock and battery conditions require current online status.
+**Low battery** (at most once a day), **Command confirmed** and **Command
+failed** events. **Code used** is listed too, but Schlage doesn't report code
+uses, so it never fires. Use the conditions to check whether the lock is online,
+locked, unlocked, jammed, or low on battery. Lock and battery conditions require
+current online status.
 
-| Variable                 | Use                                             |
-| ------------------------ | ----------------------------------------------- |
-| `ONLINE`                 | Whether the lock is currently available         |
-| `BOLT_STATE`             | `locked`, `unlocked`, `jammed`, or `unknown`    |
-| `JAMMED`                 | Whether the last reported bolt state was jammed |
-| `BATTERY_PERCENT`        | Battery percentage or `-1` when unavailable     |
-| `BATTERY_KNOWN`          | Whether a battery percentage is available       |
-| `LOW_BATTERY_STATE`      | `normal`, `low`, or `unknown`                   |
-| `LAST_SUCCESSFUL_UPDATE` | Timestamp of the last reported reading          |
-| `COMMAND_OUTCOME`        | Result of the most recent command               |
-| `REQUESTED_ACTION`       | Most recently requested lock or unlock action   |
+| Variable           | Use                                                   |
+| ------------------ | ----------------------------------------------------- |
+| `ONLINE`           | Whether the lock is currently available               |
+| `LOCK_STATE`       | `locked`, `unlocked`, `jammed`, or `unknown`          |
+| `JAMMED`           | Whether the lock is jammed                            |
+| `BATTERY_PERCENT`  | Battery percentage, or `-1` until Schlage reports one |
+| `LOW_BATTERY`      | Whether the battery is low                            |
+| `COMMAND_OUTCOME`  | Where the last lock or unlock from Control4 got to    |
+| `LAST_CODE_USER`   | Not reported by Schlage                               |
+| `LAST_CODE_ACTION` | Not reported by Schlage                               |
 
 For daily low-battery push notifications, configure **Schlage Account** once for
 all its locks. Use its **Test Battery Alert** action to verify delivery.

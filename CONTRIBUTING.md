@@ -8,17 +8,14 @@ distribution and declares no build-time service credentials.
 
 This project uses [Copier](https://copier.readthedocs.io/) to manage shared
 infrastructure across multiple Control4 driver repositories. Shared code lives
-in a [template repo](https://github.com/finitelabs/control4-driver-template) and
-is synced into each driver project. This project uses the original Finite Labs
-repository, pinned in `.copier-answers.yml`; it does not use a project-owned
-template fork.
+in a template repo, the one `_src_path` in `.copier-answers.yml` names, and is
+synced into each driver project.
 
 ### What's Managed by the Template
 
 These files are owned by the template and **should not be edited directly** in
-this repo. Change them in the
-[template repo](https://github.com/finitelabs/control4-driver-template) instead,
-then pull the change in with `copier update`.
+this repo. Change them in the template repo instead, then pull the change in
+with `copier update`.
 
 **Build tooling:**
 
@@ -26,8 +23,9 @@ then pull the change in with `copier update`.
 - `.github/workflows/build.yml`: CI build and packaging
 - `.github/workflows/release.yml`: tagged GitHub releases. The updater offers a
   release only when its tag's date is later than the installed driver's version,
-  so give each release a later date than the last. A suffixed tag such as
-  `v20260918-rc1` publishes as a pre-release, which only drivers on the
+  so give each release a later date than the last; `make next-tag` prints the
+  next one, and `make next-tag PRE=1` the next pre-release. A suffixed tag such
+  as `v20260918-rc1` publishes as a pre-release, which only drivers on the
   Prerelease update channel pick up. Title the pull request that dates the
   changelog `release: vYYYYMMDD` (case and the colon don't matter):
   `.github/workflows/label-release-pr.yml` then labels it `skip-release-notes`,
@@ -43,13 +41,13 @@ then pull the change in with `copier update`.
 
 - `bindings.lua`: binding management
 - `companions.lua`: gives each of a hub driver's bindings a companion driver,
-  one at a time: the one it had, a spare, or a new one, named and shown only in
-  its room
+  one at a time: the one it had, a spare, or a new one, named, shown only in its
+  room and given this driver's update settings
 - `conditionals.lua`: conditional/programming UI management; gives each one a
   `sort_order`
 - `driver-filenames.lua`: every `.c4z` the repo builds, written in by the build
-- `drivercentral.lua`: the DriverCentral product, its cloud client and the
-  license gate (see [The License Gate](#the-license-gate))
+- `drivercentral.lua`: the DriverCentral edition's license gate, which this
+  repo's OSS-only build leaves out
 - `events.lua`: event firing and management
 - `http.lua`: HTTP client wrapper
 - `logging.lua`: structured logging with configurable levels, the Log Level
@@ -57,16 +55,22 @@ then pull the change in with `copier update`.
   [Log Level](#log-level))
 - `lru.lua`: LRU cache utility
 - `persist.lua`: persistent storage abstraction
+- `proxy-capabilities.lua`: reads what `driver.xml` declares for the driver's
+  proxy
 - `redact.lua`: masks credentials in log lines below Ultra and in diagnostics
   reports
-- `support-code.lua`: the Support Code that opens a DriverCentral build's Lua
-  window (see [The Support Code](#the-support-code))
+- `support-code.lua`: the DriverCentral edition's Support Code, which this
+  repo's OSS-only build leaves out
 - `update-settings.lua`: keeps Automatic Updates and Update Channel the same on
-  every item of the drivers the repo builds, in DriverCentral and OSS builds. A
-  driver's Reset Driver leaves both as they are
+  every item of the drivers the repo builds. A driver's Reset Driver leaves both
+  as they are
 - `utils.lua`: general utilities (XML, device queries, table helpers, type
   coercion)
 - `values.lua`: value parsing, coercion, and formatting
+- `ui/`: the kit for a custom Composer tab (see
+  [Custom Composer Tabs](#custom-composer-tabs))
+- `lock.lua` and `lock/`: the lock library, which a lock driver is an adapter
+  over (see [Writing a Lock Driver](#writing-a-lock-driver))
 - `github-updater.lua`: GitHub Releases self-updater (OSS builds)
 
 **Vendor libraries (`vendor/`):**
@@ -75,7 +79,6 @@ then pull the change in with `copier update`.
 - `deferred.lua`: promises/deferred implementation
 - `drivers-common-public/`: Control4's official shared libraries
 - `xml/`: XML parser (xml2lua)
-- `cloud-client-byte.lua`: DriverCentral cloud licensing
 - `version.lua`: semver comparison (used by github-updater)
 - `bitn.lua`: bit manipulation library
 - `crypto.lua`: cryptographic primitives (core build; requires `bitn`)
@@ -87,25 +90,32 @@ then pull the change in with `copier update`.
 - `docs.py`: documentation generation (Markdown -> HTML -> PDF, plus README) and
   the Markdown formatting `make fmt` runs
 - `globals.py`: the `make check` step that fails when a build reads a global an
-  `#ifdef`/`#ifndef` branch took away, such as a `local function` inside
-  `--#ifndef DRIVERCENTRAL` that shared code calls. The tests load the source
-  with every branch in, so they can't see it.
+  `#ifdef`/`#ifndef` branch took away, such as a `local function` inside an
+  `#ifdef` that shared code calls. The tests load the source with every branch
+  in, so they can't see it.
+- `globals.lua`: reads the globals out of each Lua file for `globals.py`
 - `package.py`: packaging helpers (driver.xml stamping, zip bundling)
 - `deps.py`: build preflight, checks the `.venv` against `requirements.txt`
 - `gen-squishy.lua`: auto-generates squishy files from driver.c4zproj
 - `github-markdown.css`: vendored stylesheet for the rendered docs
 - `github-setup`: checks the GitHub repo against the standard settings and
   prints the drift; `--apply` fixes it
-- `test_preprocess.py`: tests for `preprocess.py`'s `#embed` and
-  `#driver-filenames` directives
+- `icons.py`: `make icons`, which exports the icons from the repo's Sketch file
+- `support_code.py`: the DriverCentral edition's, which this repo doesn't use
+- `test_globals.py`, `test_package.py`, `test_preprocess.py` and
+  `test_support_code.py`: these tools' tests, which `make test` runs
 
 **Other:**
 
 - `.gitignore`, `LICENSE`, `CONTRIBUTING.md`
 - `requirements.txt`, the build-time Python dependency list
 - `test/testlib.lua`, `test/c4_fixtures.lua`, `test/c4_shim.lua`,
-  `test/run_test.sh`, `test/driver_restores_probe.lua`, and the
-  `test/test_*.lua` suites covering shared code
+  `test/run_test.sh`, `test/driver_restores_probe.lua`,
+  `test/values_harness.lua`, and the `test/test_*.lua` suites covering shared
+  code
+- `test/lock_proxy_fake.lua`, `test/lock_rig.lua`, `test/lock_drivers.lua`,
+  `test/lock_conformance.lua` and `test/test_lock_conformance.lua`, the lock
+  conformance kit
 - `.copier-answers.yml`, which Copier maintains; never edit it by hand
 
 ### What's Driver-Specific (Yours to Edit)
@@ -117,11 +127,6 @@ then pull the change in with `copier update`.
 - `drivers/*/www/`: documentation and icons
 - `CHANGELOG.md`, seeded by the template on first render and left alone after
   that
-- `resources/drivercentral/`: the DriverCentral listing, seeded once. Besides
-  the banners and photos it holds `description.md`, the listing's description.
-  It starts from the docs' Overview and Features, written to sell the driver
-  rather than document it. Its first image is the facts strip, uploaded through
-  DriverCentral's description editor, which gives the URL for its `src`
 - Any additional `src/` modules specific to this driver
 - Any additional `vendor/` libraries specific to this driver
 - `test/` suites written for this driver, and the local support files they
@@ -136,13 +141,6 @@ Driver docs can use GitHub's alerts: a quote whose first line is `[!NOTE]`,
 and the PDF all show them as GitHub does. The marker goes alone on its line, and
 the quote must not sit inside a list or another quote; otherwise it stays a
 plain quote that shows the marker.
-
-Images that every driver's docs share, the Finite Labs logo
-(`finite-labs-logo.png`) and `check-drivers.png` (the DriverCentral Cloud
-driver's Check Drivers action), ship with the template in
-`resources/documentation/images/`. A doc that links `./images/<name>` and has no
-copy of its own gets the template's at build time, so a driver's `images/` holds
-only its own.
 
 ## Updating Shared Code
 
@@ -198,9 +196,7 @@ make check-deps    # Install if needed, then verify .venv matches requirements.t
 make build         # Full build, from clean through zip (see Build Pipeline)
 make build-nodocs  # Build without generating docs
 make verify        # After a build, check what CI checks after one
-make test          # Run the Lua test suite (test/test_*.lua) and tools/test_*.py
-make support-code  # Print today's Support Code (see The Support Code)
-make dc-release    # Download the newest release's DriverCentral upload (TAG=v... for another)
+make test          # Run test/test_*.lua, tools/test_*.py and test/*.test.mjs
 make fmt           # Format all code (Lua, Python, Markdown)
 make check         # Assert formatting, docs list spacing, per-build globals, build secrets and conditional sort_order, as CI does
 make clean         # Remove build artifacts and dist/ (including driverpackager)
@@ -225,8 +221,7 @@ on a clean tree until something has populated `build/`.
    keeps its own spacing; `make check` fails on a built list spaced unevenly
 1. **Generate squishy**: create squish manifests from .c4zproj files
 1. **Update driver.xml**: stamp version date and modified timestamp
-1. **Generate docs**: Markdown -> HTML -> PDF, plus README and DriverCentral's
-   Revisions
+1. **Generate docs**: Markdown -> HTML -> PDF, plus README
 1. **Package**: run driverpackager to create .c4z files
 1. **Zip**: bundle the c4z and docs folders per distribution
 
@@ -243,23 +238,6 @@ per-driver Lua). `<repo>.zip` sits alongside them and contains `c4z/` and
 `docs/` only: `source/` is the driver's unencrypted Lua, which an encrypted
 driver must not ship.
 
-`dist/drivercentral/listing/` holds what a DriverCentral upload needs beyond the
-zip and the PDFs. `description.html` is the listing's description, made from
-`description.md` in `resources/drivercentral/`. `revisions.html` is the
-Revisions tab, every released `CHANGELOG.md` section as the DriverCentral build
-shows it. The product card, the banners and the listing photos are copied from
-`resources/drivercentral/`. A tag build's drivercentral CI artifact is the whole
-upload. `make dc-release` downloads the newest release's into
-`dist/release/<tag>/`, or another's with `TAG=v20261111`, and stops if any
-`.c4z` in it is not encrypted. It needs the GitHub CLI, signed in. When the
-artifact has expired, run the Build workflow on the tag again from the Actions
-tab.
-
-While `description.md` still has `FACTS-STRIP-URL` for the facts strip,
-`description.html` leaves the strip out and the build prints a warning. Upload
-`banners/facts-strip-1200x68.png` through DriverCentral's description editor and
-put the URL it gives in its place.
-
 Step 1 rewrites tracked files in place. Formatting covers `tools/*.py`, all Lua
 under `drivers/`, `src/`, `test/`, `tools/` and `vendor/`, and every Markdown
 file at the repo root, under `documentation/`, and under
@@ -270,32 +248,48 @@ formatter changes.
 
 After the build CI runs `make verify`, which runs the same locally: every
 distribution made a PDF (`verify-pdfs`), every `.c4z` is at `DRIVER_VERSION`
-when one is given (`verify-version`; CI gives the tag's date on a tag build),
+when one is given (`verify-version`; CI gives the tag's version on a tag build),
 and the tree is clean (`verify-clean`).
 
 ### Distributions
 
-A repo builds two distributions by default, each its own set of `.c4z` files
-with code paths selected by `#ifdef` directives: `drivercentral`, which defines
-`DRIVERCENTRAL`, and `oss`, which defines `OSS`. A repo that doesn't ship to
-DriverCentral sets `DISTRIBUTIONS := oss` in `Makefile.local`, which
-`copier update` never touches. That is the one supported narrowing: the build
-then makes only `oss`, with no DriverCentral listing and nothing under
-`dist/drivercentral`, so CI uploads only the `oss` artifact. `oss` can't be
-dropped, since releases are built from it, and a build whose `DISTRIBUTIONS`
-leaves it out stops with an error.
+The repo builds one distribution, `oss`, the open-source edition the Build
+workflow builds and `release.yml` releases on GitHub. Its code paths are
+selected by `#ifdef` directives on `OSS`, which it defines. An `oss` build is
+packaged encrypted only when it substitutes a build secret.
 
-The DriverCentral build reports to DriverCentral as the product named by the
-`dc_pid` answer in `.copier-answers.yml`. It is 0 until the product exists in
-DriverCentral's vendor panel. Setting it and running `copier update` is all a
-repo needs before its first DriverCentral upload.
+The repo is under the GNU AGPL-3.0, and its copyright notices say so: each
+`driver.xml`'s `<copyright>` and the first line of each driver's documentation
+read `Copyright <year> <holder>. Licensed under the GNU AGPL-3.0.` The build
+ships `LICENSE` at the root of every `.c4z`, and `make package` fails a package
+without it or with a `<copyright>` that does not name it.
 
-Every DriverCentral build is packaged encrypted, `encryption="2"` on each
-driver's `<script>`, and `make package` deletes its plain-text
-`dist/<build>/source`: a sold driver's Lua, its license check included, never
-ships or uploads readable. Only `driver.lua` is encrypted, so any other file a
-driver loads from its `.c4z` stays readable. An `oss` build is encrypted only
-when it substitutes a build secret.
+To add a DriverCentral edition beside it, an encrypted, licensed build sold on
+DriverCentral, add `drivercentral` to the copier answer `distributions`
+(`uvx copier update --trust --data 'distributions=[drivercentral, oss]'`).
+
+### Embedded Drivers
+
+A driver update never adds a proxy item, whatever its `driver.xml` declares, so
+an installed driver can't gain one by updating. A host driver carries such an
+item as a small driver of its own instead. It puts that driver in the
+controller's driver store when it's missing, then adds it to the project and
+binds it.
+
+The `embedded_drivers` answer in `.copier-answers.yml` names each host and the
+drivers it carries, as `<host>:<driver>[,<driver>...]`. `make package` packages
+the other drivers first, then each host with their `.c4z` files under `c4z/` in
+its package. Each embedded driver also ships as its own `.c4z`, so
+`lib.driver-filenames` lists it and the OSS build's updater keeps an installed
+copy current.
+
+`InstallDrivers(packages)` in `lib.utils` installs drivers. The GitHub updater
+uses it to install downloads, and a host uses it to install the drivers it
+carries. To install a carried driver, pass a package with no body. It is
+installed only when the controller doesn't have it yet, or when the project's
+devices run an older version than the host. A host installs what it carries when
+it starts, so updating the host also updates those drivers. `lib.companions`
+installs each companion's driver file before adding any companions.
 
 ## Writing Tests
 
@@ -361,9 +355,8 @@ runs `fn` with `print` collected and returns `ok, err, output`, and
 - `F.captureTcpClient()` swaps in a `C4:CreateTCPClient` that records every
   write and completes the connect synchronously. Read `.writes`, then
   `.restore()`.
-- `F.dofileBuild(path, build)` runs a Lua file as the `"drivercentral"` or
-  `"oss"` build compiles it, with its `#ifdef` blocks applied. A driver loaded
-  raw runs every arm.
+- `F.dofileBuild(path, build)` runs a Lua file as the `"oss"` build compiles it,
+  with its `#ifdef` blocks applied. A driver loaded raw runs every arm.
 - `F.virtualClock(opts)` runs `C4:SetTimer` and `C4:GetTime` on a virtual clock,
   so a test plays minutes of timers at once and in a fixed order. Drive it with
   `run(ms)` and `at(ms, fn)`, read `now()` and `errors` (what a timer or promise
@@ -391,8 +384,7 @@ suite that needs a write read back at once calls `ShimPersistLater(false)`.
 
 `ShimFireTimers()` fires every pending timer at once, whatever its delay. Given
 `SetTimer` names, as in `ShimFireTimers("UpdateCheck")`, it fires only those, so
-an hour-long timer such as the Support Code's stays armed and the checks after
-it still see trace output.
+any other timer stays armed and the checks after it still see trace output.
 
 `C4:url()` starts a transfer that never answers, as to a host that is not there,
 and the driver's model and version read as `Example Driver` and `1`, so a
@@ -432,11 +424,89 @@ when its code loads one of these libraries and doesn't call its restore in that
 init. A driver that loads none owes none. A new library that keeps saved state
 declares its own `RESTORE`, and the test covers it with no list to update.
 
+## Writing a Lock Driver
+
+`src/lib/lock.lua` owns the Lock proxy: lock, unlock and toggle, the relay that
+follows the lock, what the proxy is told and when, whether each command from
+Control4 got there, who or what moved the lock, the battery bands and the daily
+low-battery alert, and the driver's events, conditionals, variables and
+properties. `src/lib/lock/types.lua` is the contract: what a driver gives the
+library and what it gets back. A lock driver gives it three things:
+
+- A profile, once: the API, the backend's name (who moved the lock when nothing
+  else says), and optionally the proxy binding, a relay binding, how long a
+  command may take (`windowMs`), and `commandCode` when the lock wants a code
+  with each command.
+- An adapter with `send` and `refresh`: it puts each command on its transport
+  and asks the lock for its state. A command carries its `id`, and the driver
+  answers it with `lock:answered(id, answer, reason)` once the device has.
+- `lock:report(report)` for every state the lock reports, `lock:used(user, op)`
+  for each code used at the door, and `lock:lost()` when the connection goes.
+
+With the adapter's `users` hooks (`read` and `change`) the library runs Manage
+Lock's Users: it reads the users each time the screen opens, numbers them for
+Navigator, holds names and PINs to `profile.users`, sends the backend `desired`
+and `diff` for each change, and tells Navigator a change was made only once the
+backend returns the record or a fresh read shows it. A refused change says why
+in Last Command Result and in History for a day. With the `history` hook it
+reads the last week for History, naming each change by the code used for it.
+PINs reach only Users and the change they belong to: never a log line, a
+property or a saved value. Settings answer at once, empty.
+
+`driver.xml` embeds the library's fragments rather than copying them, so a
+change to one reaches every lock at its next `copier update`:
+
+```xml
+<!-- #embed ../../src/lib/lock/xml/properties.xml -->
+<!-- #embed ../../src/lib/lock/xml/lock-code.xml -->   (with commandCode)
+<!-- #embed ../../src/lib/lock/xml/manage.xml -->      (with users)
+<!-- #embed ../../src/lib/lock/xml/capabilities.xml -->
+<!-- #embed ../../src/lib/lock/xml/connection.xml -->
+<!-- #embed ../../src/lib/lock/xml/relay.xml -->       (with relay = 10)
+```
+
+each in its own section: the properties inside `<properties>`, the capabilities
+inside `<capabilities>` and the connections inside `<connections>`. An embedded
+fragment can't embed another.
+
+`Lock.new(adapter, profile)` runs once, at the driver chunk's top level.
+`lock:start()` runs in `OnDriverLateInit`, after `values:restoreValues()` in
+`OnDriverInit`, and `lock:reset()` from Reset Driver. The library takes `LOCK`,
+`UNLOCK` and `TOGGLE` on the proxy, and the relay's commands, so a driver sets
+no command-keyed RFP for them.
+
+A change that comes after a command from Control4 is Control4's, and the proxy
+hears it as not manual. Any other change is manual, named by the last code used
+at the door, else by the report's `by`, else by the backend. A command the lock
+never carries out fails, or expires after `windowMs`, and fires Command failed.
+
+`test/test_lock_conformance.lua` proves each lock driver over the repo's own
+`test/lock_rigs.lua`, written to the rig interface in `test/lock_rig.lua`. It
+holds each lock `driver.xml` to what its lock needs: the proxy and relay
+connections, the standard properties, a password Lock Code with `commandCode`,
+Manage Lock's properties with `users`, and no history or user capability the
+adapter can't serve. Each rig loads its driver as it ships and fakes only its
+transport, and the cases in `test/lock_conformance.lua` judge what a fake proxy
+(`test/lock_proxy_fake.lua`) is told and where the device ends. A repo with no
+lock driver and no rigs passes with a note.
+
+The library, its kit and its cases are the template's: a change to them goes to
+the template, where its own tests run, and reaches each repo at its next
+`copier update`.
+
 ### Tools tests
 
 `make test` also runs each `tools/test_*.py` with `python3`. These test the
 Python tools in `tools/` with the standard library's `unittest` and need no
 `.venv`.
+
+### Page tests
+
+A repo whose pages have JavaScript of their own can test it with Node's
+`node:test`, in `test/*.test.mjs` files. `make test` runs them all with
+`node --test` after the Lua and tools tests, and a repo with any of them pins
+its Node version in `.node-version`. The Build workflow sets up that version
+before `make test`.
 
 ## Preprocessor Directives
 
@@ -446,18 +516,14 @@ XML and Markdown (`<!-- # -->`), C and JavaScript (`// #`), and bare `#`
 directives with no comment prefix.
 
 ```lua
---#ifdef DRIVERCENTRAL
-local supportCode = require("lib.support-code")
---#else
+--#ifdef OSS
 DRIVER_GITHUB_REPO = "skialpine/control4-schlage"
 --#endif
 ```
 
 ```xml
-<!-- #ifdef DRIVERCENTRAL -->
-<Driver type="c4z" name="driver_dc" squishLua="true">
-<!-- #else -->
-<Driver type="c4z" name="driver" squishLua="true">
+<!-- #ifdef OSS -->
+<description>Updates from GitHub Releases.</description>
 <!-- #endif -->
 ```
 
@@ -518,157 +584,30 @@ security add-generic-password -s control4-driver-build -a NAME -w
 In CI, the Build workflow passes `make build` each build secret by name from the
 repository's GitHub Actions secrets (add each name under Settings > Secrets and
 variables > Actions), so `make build` and the tools it runs never see any other
-secret. The template passes its own: `SUPPORT_CODE_SECRET`, `SUPPORT_PHONE` and
-`SUPPORT_EMAIL` with a DriverCentral build, and the four `INFLUXDB_*` with Cloud
-Monitoring. A driver's own go in the copier answer `extra_build_secrets`
+secret. They are the names in the copier answer `extra_build_secrets`
 (`uvx copier update --trust --data extra_build_secrets="NAME OTHER"`), and
 `make check` fails when `.env.default` and the workflow disagree. Each value is
 a single line.
 
 A name with no value builds as an empty string with a warning, so a pull request
-from a fork, which gets no secrets, still builds. A tag build sets
-`REQUIRE_SECRETS`, and a missing value fails it, so a release never ships
-without them. The build log says only whether each name was set.
+from a fork, which gets no secrets, still builds. A Dependabot pull request gets
+none either, whoever pushes to it. A tag build sets `REQUIRE_SECRETS`, and a
+missing value fails it when the distribution it builds holds that name's
+placeholder, so a release never ships without the secrets its code reads. The
+build log says only whether each name was set.
 
 When a build substitutes any placeholder, every driver in it is packaged
 encrypted (`encryption="2"` on its `<script>`, set in the build copy of
 `driver.xml`), and `make package` deletes the plain-text squished Lua in
 `dist/<build>/source`, so neither the `.c4z` nor a CI artifact carries the value
 in the clear. Only `build/` keeps it, and that is gitignored and never uploaded.
-Keep placeholders out of documentation, since a PDF is not encrypted. The two
-exceptions are the support contacts a DriverCentral build's docs give, which are
-meant to be read: the secret only keeps them out of the repository. Write the
-phone number as `[%%SUPPORT_PHONE%%](tel:__SUPPORT_PHONE__)` and the email
-address as `[%%SUPPORT_EMAIL%%](mailto:__SUPPORT_EMAIL__)`, each inside
-`#ifdef DRIVERCENTRAL`. The link takes the `__NAME__` form, since mdformat
-escapes a `%` in a link. Set `SUPPORT_PHONE` with dashes, `+1-NNN-NNN-NNNN`, so
-it also makes the `tel:` link. Only the docs and their PDFs give the contacts.
-The README comes from the OSS docs, which never show them, and the listing
-description, `resources/drivercentral/description.md`, gives neither.
-
-A DriverCentral build is packaged encrypted with or without a secret.
-`make package` then opens every package of an encrypted build and fails unless
-each holds `driver.lua.encrypted`, no `driver.lua`, and a `driver.xml` that asks
-for encryption.
-
-### The License Gate
-
-`lib/drivercentral.lua` is a DriverCentral build's link to DriverCentral: the
-product it sells as, the cloud client that licenses it, and the gate that stops
-the driver while it has no license. The client keeps the license in `DC_X`: 1
-when licensed (a showroom license too), minus the hours left in a trial, and 0
-without one. It is 0 from the driver's late init until the DriverCentral Cloud
-driver first answers, and it turns 0 when the Cloud driver stops answering for a
-minute.
-
-The gate reads `DC_X` every 10 s and stops the driver after five minutes of 0,
-longer than a Cloud driver update or a slow boot, and starts it again as soon as
-a license is back. With `dc_pid` 0 the client never starts and the gate stops
-the driver at its load, so a build made before its product exists does not run.
-
-Each driver of a DriverCentral build starts the client first in `OnDriverInit`
-and the gate at the end of `OnDriverLateInit`:
-
-```lua
---#ifdef DRIVERCENTRAL
-local drivercentral = require("lib.drivercentral")
---#endif
-
-function OnDriverInit()
-  --#ifdef DRIVERCENTRAL
-  drivercentral:startClient()
-  --#else
-  C4:AllowExecute(true)
-  --#endif
-end
-
-function OnDriverLateInit()
-  --#ifdef DRIVERCENTRAL
-  drivercentral:startGate(function(licensed)
-    -- Stop or start the connection, and show why in Driver Status.
-  end)
-  --#endif
-end
-```
-
-A driver that talks to a device or a cloud checks `drivercentral:licensed()` at
-the one place every command passes on its way out, and shows
-`drivercentral.UNLICENSED_STATUS` in Driver Status while it is stopped. An OSS
-build has no gate, so those calls sit inside `#ifdef DRIVERCENTRAL` too. A
-companion that reaches its device only through another driver needs no gate of
-its own. Never gate `ExecuteCommand` ahead of the client: the license arrives
-through it.
-
-`test/dc_cloud.lua` is a fake Cloud driver that answers the real client, for
-testing a driver's gate; `test/test_drivercentral.lua` shows how.
-
-### The Support Code
-
-A DriverCentral build calls `C4:AllowExecute(false)`, which closes Composer's
-Lua window to anything typed into it. The Support Code opens it again for an
-hour, for support on a system the build runs on. The code changes every UTC day,
-and `make support-code` prints the day's code. Entering it again closes the
-window early, and so does reloading the driver; a code from yesterday is taken
-until 01:00 UTC.
-
-The code is an HMAC of the date under the build secret `SUPPORT_CODE_SECRET`,
-which `lib/support-code.lua` takes inside an `#ifdef DRIVERCENTRAL`, so an OSS
-build never carries it. Declare it in `.env.default`, give it to CI as an
-Actions secret, and keep it in the Keychain for local builds and
-`make support-code`. Make it with `openssl rand -hex 32`: it goes into a Lua
-string as it is. A secret shorter than 32 characters, or none, turns the code
-off: such a build takes no code at all. A tag build fails without it, as for any
-build secret.
-
-Each driver of a DriverCentral build takes the code through a property at the
-end of its Driver Settings:
-
-```xml
-<!-- #ifdef DRIVERCENTRAL -->
-<property>
-  <name>Support Code</name>
-  <type>STRING</type>
-  <default/>
-  <description>Enter only a code from Finite Labs support. It opens the Lua window for an hour.</description>
-  <password>true</password>
-</property>
-<!-- #endif -->
-```
-
-Its `driver.lua` takes the library next to its other requires:
-
-```lua
---#ifdef DRIVERCENTRAL
-local supportCode = require("lib.support-code")
---#endif
-```
-
-and the property's handler with its other property handlers:
-
-```lua
---#ifdef DRIVERCENTRAL
---- Not logged: the value is the code.
-function OPC.Support_Code(propertyValue)
-  supportCode:enter(propertyValue)
-end
---#endif
-```
-
-The library clears the property at once, keeps its value out of the dispatcher's
-Trace output, and prints its answer to the Lua output whatever Log Mode is.
-While the window is open, Log Level also offers Trace and Ultra (see
-[Log Level](#log-level)). A web tab's properties card follows the window by
-itself, once the driver calls `lib.ui.tab-properties`' `serve()`. A driver that
-shows more elsewhere while the window is open passes
-`supportCode:onChange(function(open) ... end)`.
+Keep placeholders out of documentation, since a PDF is not encrypted.
 
 ### Log Level
 
-Every driver has the same Log Level property. An OSS build offers `0 - Fatal` to
-`6 - Ultra`; a DriverCentral build stops at `4 - Debug`, and offers `5 - Trace`
-and `6 - Ultra` only while the Support Code has the Lua window open, since they
-show nothing the open window doesn't. The property is a `DYNAMIC_LIST` with no
-items, the same in both builds, and the logger fills its list:
+Every driver has the same Log Level property, offering `0 - Fatal` to
+`6 - Ultra`. The property is a `DYNAMIC_LIST` with no items, and the logger
+fills its list:
 
 ```xml
 <property>
@@ -689,19 +628,96 @@ function OPC.Log_Level(propertyValue)
 end
 ```
 
-`log:setLogLevel` never goes above what the build allows, puts the property back
-to `4 - Debug` when it shows more, and sends the property its list. At Ultra
-with Print on it also turns on drivers-common-public's own dumps (`DEBUGPRINT`,
+`log:setLogLevel` sets the level and sends the property its list. At Ultra with
+Print on it also turns on drivers-common-public's own dumps (`DEBUGPRINT`,
 `DEBUG_TIMER`, `DEBUG_RFN`, `DEBUG_URL`, `DEBUG_WEBSOCKET`), which print whole
 HTTP requests and websocket frames, logins included, and turns them off
-otherwise. Nothing else sets them. The Support Code calls
-`log:allowTraceAndUltra(allowed)` as the window opens and closes, which widens
-and narrows the list. A page that sets Log Level offers
+otherwise. Nothing else sets them. A page that sets Log Level offers
 `log:getLogLevelNames()`.
 
 Below Ultra, a log line of ours masks credentials through `redact.forLog`, as
 `lib.http`'s request line does. At Ultra it prints them as they are, as the
-dumps do. Anything that leaves the controller, a Cloud Monitoring report among
-them, masks through `redact.value` at every level. The Support Code and what
-`SendSecretToDevice` and `SendSecretToProxy` send stay out of the log at every
-level.
+dumps do. Anything that leaves the controller masks through `redact.value` at
+every level. What `SendSecretToDevice` and `SendSecretToProxy` send stays out of
+the log at every level.
+
+### Custom Composer Tabs
+
+`src/lib/ui/` holds everything a driver's custom Composer tab shares with the
+others, so a page keeps only its own views and its driver only its own commands:
+
+- `style.css`: the house look, from the tab bar and cards to form fields,
+  tables, chips, the segmented switch and a list beside its editor, and a set of
+  `.kit-*` widgets and layout helpers to use as needed, as with a CSS framework:
+  states, tags, counts, a form grid, a switch, popovers and more
+- `page.js`: the page's link to its driver, the live-link and demo banners, the
+  tabs, the properties card and demo mode
+- `variables.js` and `variables.css`: the variable browser, with
+  `lib.ui.devices` on the driver's side
+- `collapse.js`, `menu.js`, `combobox.js`, `color.js` and `pickgrid.js`, each
+  with its stylesheet: groups that fold with Expand all, a button with a menu, a
+  searchable dropdown, a color picker, and a picture grid with a drop zone
+- `lib.ui.page`, `lib.ui.page-params` and `lib.ui.tab-properties`: the driver's
+  side of the link and the properties card
+
+Each file's header comment lists what it offers. A page embeds the stylesheets
+in its `<style>` and the scripts in its `<script>`, the kit's first, then adds
+its own:
+
+```html
+<style>
+<!-- #embed ../../../../src/lib/ui/style.css -->
+</style>
+<div class="nav">
+  <div class="nav-tab active" data-panel="status">Status</div>
+</div>
+<div class="panel active" id="panel-status">
+  <div class="card"><h3>Status</h3><div id="status"></div></div>
+  <div class="card" hidden><h3>Properties</h3><div id="props"></div></div>
+</div>
+<script>
+<!-- #embed ../../../../src/lib/ui/page.js -->
+function showStatus(status) {
+  document.getElementById("status").textContent = status.text;
+}
+Kit.initTabs(null, { hash: true });
+Kit.initPropertiesCard(document.getElementById("props"));
+// Outside Composer, this stands in for the driver.
+Kit.demoMode(function (command) {
+  if (command === "_GET_STATUS") Kit.deliver("STATUS", { text: "Connected" });
+});
+Kit.connectDriver({
+  handlers: { STATUS: showStatus },
+  onConnect: function () { Kit.sendCommand("_GET_STATUS"); },
+});
+</script>
+```
+
+and its driver answers:
+
+```lua
+local page = require("lib.ui.page")
+local pageParams = require("lib.ui.page-params")
+require("lib.ui.tab-properties"):serve()
+
+function UIR._GET_STATUS()
+  page.send("STATUS", { text = Properties["Driver Status"] })
+end
+
+function UIR._SET_MODE(tParams)
+  local params = pageParams(tParams)
+  -- params.mode is what the page sent
+end
+```
+
+A page restyles nothing the kit styles: `test/test_ui.lua` fails one that does,
+so a better look goes into the kit for every tab.
+
+The build splices the files in, so each `.c4z` ships one self-contained page;
+open the built page in `build/<distribution>/drivers/<name>/www/html/` to see
+it. Opened outside Composer, the page shows the demo banner and the data its
+`Kit.demoMode` answer gives, which is what the documentation's screenshots are
+taken from. Opened with a controller address but no token, an OSS build logs in
+through the dev proxy's saved login (`tools/dev/c4proxy.py` where a repo has
+one), so a live check needs nothing typed; the DriverCentral build has no such
+login.

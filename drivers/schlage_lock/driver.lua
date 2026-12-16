@@ -6,45 +6,13 @@ local Selection = require("schlage.selection")
 local Registry = require("schlage.registry")
 local JSON = require("JSON")
 local log = require("lib.logging")
+local values = require("lib.values")
+local Events = require("lib.events")
+local Conditionals = require("lib.conditionals")
+local Lock = require("lib.lock")
 local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
-local Programming = require("schlage.programming")
-local LockManagement = require("schlage.lock_management")
-local companion, log_timer, selection, updating_selection, update_settings, programming
-local proxy_status, proxy_identity, management, management_online
-
-local function publish_lock_status(state)
-  local status = state.bolt == "jammed" and "fault" or (state.bolt or "unknown")
-  if state.supported == nil then
-    -- Selection is being cleared, or no observation has arrived yet. Clear
-    -- the cached display without inventing a movement/history event.
-    if proxy_status then
-      C4:SendToProxy(5001, "LOCK_STATUS_INITIALIZE", { LOCK_STATUS = "unknown" }, "NOTIFY")
-    end
-    proxy_status, proxy_identity = nil, nil
-    return
-  end
-  local identity = companion and companion.identity or {}
-  local initialize = not proxy_identity or proxy_identity.id ~= identity.id or proxy_identity.scope ~= identity.scope
-  if initialize or proxy_status ~= status then
-    local command = initialize and "LOCK_STATUS_INITIALIZE" or "LOCK_STATUS_CHANGED"
-    local params = { LOCK_STATUS = status }
-    if not initialize then
-      params.LAST_ACTION_DESCRIPTION = "Reported lock state: " .. status
-      params.SOURCE = "Schlage Home"
-      local requested = status == "locked" and "lock" or "unlock"
-      local commanded = state.outcome == "pending" and state.intent == requested
-      -- Mark observations outside a matching pending Control4 command as
-      -- external to that command. REST cannot identify the actual actor or
-      -- distinguish thumbturn, keypad, Schlage app, and another automation.
-      params.MANUAL = state.online == true and (status == "locked" or status == "unlocked") and not commanded
-    end
-    log:info("Schlage lock proxy status: %s (%s; manual=%s)", status, command, tostring(params.MANUAL))
-    C4:SendToProxy(5001, command, params, "NOTIFY")
-  end
-  proxy_status = status
-  proxy_identity = { id = identity.id, scope = identity.scope }
-end
+local companion, log_timer, selection, updating_selection, update_settings
 
 local function configure_logging()
   log:setLogLevel(Properties["Log Level"] or "3 - Info")
@@ -68,103 +36,238 @@ local function provider()
   return tonumber(C4:GetBoundProviderDevice(C4:GetDeviceID(), Registry.INPUT)) or 0
 end
 
-local retryable_management_errors = {
-  backoff = true,
-  rate_limited = true,
-  transient_error = true,
-  transport_error = true,
+-- What each management error from the account says, as Last Command Result and History show it.
+local reasons = {
+  management_unavailable = "Keypad changes are unavailable in Control4",
+  keypad_forbidden = "Schlage did not grant permission to change keypad codes",
+  keypad_busy = "Another keypad change is in progress",
+  keypad_stale = "This user changed in Schlage Home. Reopen Users before editing",
+  keypad_not_found = "That user is no longer on this lock. Reopen Users to refresh the list",
+  keypad_unconfirmed = "Schlage has not confirmed the change. Check Schlage Home before trying again",
+  duplicate_pin = "Another user on this lock already has that PIN",
+  invalid_pin = "Enter 4 to 8 digits, using the configured PIN length if your lock requires one",
+  invalid_name = "Enter a name for this keypad user",
+  settings_unavailable = "Schlage did not return the existing schedule or notification settings",
+  codes_unavailable = "Schlage did not return enough PIN information to check for duplicates",
+  rate_limited = "Schlage is temporarily limiting requests",
+  update_in_progress = "Wait for the driver update to finish before changing keypad codes",
+  backoff = "Schlage is temporarily limiting requests",
+  transient_error = "Schlage did not answer",
+  transport_error = "Schlage did not answer",
 }
 
-local function read_management(kind, callback, change)
-  companion:read_management(kind, function(rows, err)
-    if (kind == "users" or kind == "users_probe") and retryable_management_errors[err] then
-      management_online = false
-    end
-    callback(rows, err)
-  end, change)
+-- A users read that fails for one of these is tried again at the next report; any other error means the lock
+-- has no users Control4 can reach.
+local retryable = { backoff = true, rate_limited = true, transient_error = true, transport_error = true }
+
+-- The account's command outcomes that end a command unmade.
+local failures = {
+  expired = "Schlage did not carry it out in time",
+  cancelled = "it was cancelled",
+  unconfirmed = "Schlage did not confirm it",
+  fault = "the lock reported a fault",
+  rejected = "Schlage refused it",
+  authentication_failed = "the Schlage account needs to sign in again",
+}
+
+-- A History message that moved the lock, and the status it left it in.
+local moved = { Locked = "locked", Deadlocked = "locked", Unlocked = "unlocked" }
+
+--- @param err string|nil
+--- @return string
+local function reason(err)
+  return reasons[err] or "Schlage refused the keypad change"
 end
 
-local function present(state)
-  if programming then
-    programming:update(state, companion and companion.identity)
+-- schlage_lock's adapter: its transport is the account driver, through the companion subscription.
+local Adapter = {}
+Adapter.__index = Adapter
+
+--- @type Lock
+local lock
+
+--- Put a lock or unlock to the account, which carries it out against Schlage's cloud and reports its outcome.
+--- @param cmd LockCommand
+function Adapter:send(cmd)
+  if not companion then
+    return lock:answered(cmd.id, "refused", "the driver is not started")
   end
+  local state = companion.state
+  self.pending = { id = cmd.id, intent = cmd.op, before = (state.outcome or "") .. "/" .. (state.intent or "") }
+  C4:SendToProxy(Registry.INPUT, "LOCK_INTENT", {
+    CHILD = tostring(C4:GetDeviceID()),
+    NONCE = companion.subscription,
+    ACTION = cmd.op == "lock" and "LOCK" or "UNLOCK",
+  }, "NOTIFY")
+end
+
+function Adapter:refresh()
+  if companion then
+    companion:refresh()
+  end
+end
+
+--- The command's outcome, as the account reported it with `state`.
+--- @param state table
+function Adapter:outcome(state)
+  local pending = self.pending
+  if not pending or state.intent ~= pending.intent then
+    return
+  end
+  local outcome = state.outcome or "none"
+  if outcome .. "/" .. state.intent == pending.before then
+    -- The account has not taken this command yet: the outcome is the last one's.
+    return
+  end
+  pending.before = nil
+  if outcome == "queued" or outcome == "pending" then
+    if not pending.accepted then
+      pending.accepted = true
+      lock:answered(pending.id, "accepted")
+    end
+  elseif outcome == "confirmed" then
+    self.pending = nil
+    if not pending.accepted then
+      lock:answered(pending.id, "accepted")
+    end
+  elseif failures[outcome] or outcome:match("^rejected: ") then
+    self.pending = nil
+    lock:answered(
+      pending.id,
+      "refused",
+      failures[outcome] or ("Schlage refused it: " .. outcome:gsub("^rejected: ", ""))
+    )
+  end
+end
+
+--- Hand the lock what the account reports.
+--- @param state table
+function Adapter:report(state)
+  local identity = companion and companion.identity or {}
+  local changed = self.identity and (self.identity.id ~= identity.id or self.identity.scope ~= identity.scope)
+  self.identity = { id = identity.id, scope = identity.scope }
   C4:UpdateProperty("Driver Status", state.online and "Online" or "Offline")
-  C4:UpdateProperty("Bolt State", state.bolt or "unknown")
   C4:UpdateProperty("Lock Name", state.name or "")
   C4:UpdateProperty("Lock Model", state.model or "")
-  C4:UpdateProperty("Battery", state.battery ~= nil and (tostring(state.battery) .. "%") or "Not provided")
-  C4:UpdateProperty("Low Battery", state.low_battery == nil and "Not provided" or (state.low_battery and "Yes" or "No"))
-  C4:UpdateProperty(
-    "Last Update",
-    state.updated_at and os.date("%Y-%m-%d %H:%M:%S %Z", state.updated_at) or "Not observed"
-  )
-  C4:UpdateProperty("Command Outcome", state.outcome or "none")
-  C4:SetVariable("ONLINE", state.online and "1" or "0")
-  C4:SetVariable("BOLT_STATE", state.bolt or "unknown")
-  C4:SetVariable("JAMMED", state.fault and "1" or "0")
-  C4:SetVariable("BATTERY_PERCENT", state.battery ~= nil and tostring(math.floor(state.battery)) or "-1")
-  C4:SetVariable("BATTERY_KNOWN", state.battery ~= nil and "1" or "0")
-  C4:SetVariable(
-    "LOW_BATTERY_STATE",
-    state.low_battery == nil and "unknown" or (state.low_battery and "low" or "normal")
-  )
-  C4:SetVariable(
-    "LAST_SUCCESSFUL_UPDATE",
-    state.updated_at and os.date("!%Y-%m-%d %H:%M:%S UTC", state.updated_at) or ""
-  )
-  C4:SetVariable("COMMAND_OUTCOME", state.outcome or "none")
-  C4:SetVariable("REQUESTED_ACTION", state.intent or "")
-  C4:SendToProxy(5001, "ONLINE_CHANGED", { STATE = state.online == true }, "NOTIFY")
-  publish_lock_status(state)
-  if management and companion then
-    local changed = management:identity(companion.identity.id, companion.identity.scope)
-    management:can_write(state.online and state.keypad)
-    if not state.online then
-      if management_online then
-        management:users(nil, false)
-      end
-      management_online = false
-    elseif not management_online or changed then
-      management_online = true
-      read_management("users_probe", function(rows)
-        management:users(rows, false)
-      end)
-    end
+  if changed or not state.online or state.supported == nil then
+    -- Another lock, or none: what this one showed is not that one's.
+    lock:lost()
+  end
+  if state.online and state.supported ~= nil then
+    lock:report({ status = state.bolt or "unknown", battery = state.battery, lowBattery = state.low_battery })
+    self:outcome(state)
+  elseif self.pending then
+    self.pending = nil
   end
 end
 
-local function intent(action)
+--- A management read through the companion.
+--- @param kind string
+--- @param callback fun(rows: table[]|nil, err: string|nil)
+--- @param change table|nil
+local function read_management(kind, callback, change)
   if not companion then
-    return
+    return callback(nil, "management_unavailable")
   end
-  local reason
-  if not companion.state.online then
-    reason = "offline"
-  elseif action == "TOGGLE" and companion.state.bolt ~= "locked" and companion.state.bolt ~= "unlocked" then
-    reason = "state_unknown"
+  companion:read_management(kind, callback, change)
+end
+
+--- The keypad's users, as Manage Lock reads them.
+--- @param withPins boolean
+--- @param done fun(found: LockUsers|nil, reason: string|nil)
+local function read_users(withPins, done)
+  read_management(withPins and "users" or "users_probe", function(rows, err)
+    if retryable[err] then
+      return done(nil, reason(err))
+    end
+    local state = companion and companion.state or {}
+    if not rows or not state.online then
+      return done({ available = false, users = {} })
+    end
+    local users = {}
+    for _, row in ipairs(rows) do
+      users[#users + 1] =
+        { key = row.id, revision = row.revision, name = row.name, active = row.enabled, pin = row.pin }
+    end
+    done({ available = true, writable = state.keypad == true, users = users })
+  end)
+end
+
+--- A keypad change: the account makes it and reads the code back.
+--- @param change LockUserChange
+--- @param done fun(answer: LockChangeAnswer)
+local function change_user(change, done)
+  local desired, diff = change.desired or {}, change.diff or {}
+  local enabled
+  if change.action ~= "delete" then
+    enabled = desired.active == true
   end
-  if reason then
-    log:info("Schlage lock command rejected: %s", reason)
-    companion.state.outcome = "rejected: " .. reason
-    companion.state.intent = action == "LOCK" and "lock" or (action == "UNLOCK" and "unlock" or "")
-    present(companion.state)
-    return
+  read_management("keypad", function(rows, err)
+    local row = rows and rows[1]
+    if not rows or (change.action ~= "delete" and not row) then
+      return done({ refused = reason(err), forbidden = err == "keypad_forbidden" })
+    end
+    if change.action == "delete" then
+      return done({ user = { key = change.key } })
+    end
+    done({ user = { key = row.id, revision = row.revision, name = row.name, active = row.enabled, pin = row.pin } })
+  end, {
+    action = change.action,
+    id = change.key,
+    -- An empty name or PIN keeps what the code has.
+    name = change.action == "delete" and "" or desired.name,
+    pin = change.action == "delete" and "" or (diff.pin or ""),
+    enabled = enabled,
+    revision = change.revision,
+  })
+end
+
+--- The lock's activity, as History reads it.
+--- @param since number
+--- @param done fun(entries: LockHistoryEntry[]|nil, reason: string|nil)
+local function read_history(since, done)
+  read_management("history", function(rows, err)
+    if not rows then
+      return done(nil, reason(err))
+    end
+    local entries = {}
+    for _, row in ipairs(rows) do
+      if type(row.at) == "number" and row.at >= since then
+        entries[#entries + 1] = { at = row.at, message = row.action, source = row.source, status = moved[row.action] }
+      end
+    end
+    done(entries)
+  end)
+end
+
+lock = Lock.new(
+  setmetatable({
+    users = { read = read_users, change = change_user },
+    history = read_history,
+  }, Adapter),
+  {
+    api = 1,
+    backend = "Schlage Home",
+    users = { pin = { min = 4, max = 8 }, nameMax = 64 },
+  }
+)
+
+--- Programming from before the lock library: its events and conditionals are gone, so Composer doesn't offer
+--- ones that never fire. The release notes say what replaces each.
+local function drop_old_programming()
+  for key in pairs(Events:getEvents().schlage_lock or {}) do
+    Events:deleteEvent("schlage_lock", key)
   end
-  C4:SendToProxy(
-    Registry.INPUT,
-    "LOCK_INTENT",
-    { CHILD = tostring(C4:GetDeviceID()), NONCE = companion.subscription, ACTION = action },
-    "NOTIFY"
-  )
+  for key in pairs(Conditionals:getConditionals().schlage_lock or {}) do
+    Conditionals:deleteConditional("schlage_lock", key)
+  end
 end
 
 function OnDriverInit()
   if companion then
     companion:cancel_management()
   end
-  proxy_status, proxy_identity, management, management_online = nil, nil, nil, nil
   update_settings = nil
-  programming = nil
   if selection then
     selection.alive = false
     selection = nil
@@ -175,26 +278,13 @@ function OnDriverInit()
   end
   log:setLogName("Schlage Lock")
   companion = nil
-  for _, variable in ipairs({
-    { "ONLINE", "0", "BOOL" },
-    { "BOLT_STATE", "unknown", "STRING" },
-    { "JAMMED", "0", "BOOL" },
-    { "BATTERY_PERCENT", "-1", "INT" },
-    { "BATTERY_KNOWN", "0", "BOOL" },
-    { "LOW_BATTERY_STATE", "unknown", "STRING" },
-    { "LAST_SUCCESSFUL_UPDATE", "", "STRING" },
-    { "COMMAND_OUTCOME", "none", "STRING" },
-    { "REQUESTED_ACTION", "", "STRING" },
-  }) do
-    C4:AddVariable(variable[1], variable[2], variable[3], true, false)
-  end
+  -- The lock library's variables keep their ids, and the programming on them, across a Director restart.
+  values:restoreValues()
 end
 
 function OnDriverLateInit()
   C4:UpdateProperty("Driver Status", "Initializing")
   configure_logging()
-  programming = Programming.new()
-  programming:start()
   update_settings = Updates.settings()
   update_settings:sync()
   companion = Companion.new({
@@ -223,7 +313,9 @@ function OnDriverLateInit()
         end,
       }
     end,
-    on_state = present,
+    on_state = function(state)
+      lock.adapter:report(state)
+    end,
     accepts = function(data)
       return not selection or (selection.account == provider() and selection:accepts(data))
     end,
@@ -233,28 +325,6 @@ function OnDriverLateInit()
       end
     end,
   })
-  management = LockManagement.new(read_management, function(command, payload)
-    if command == "USERS" or command == "USER_ADDED" or command == "USER_CHANGED" or command == "USER_DELETED" then
-      SendSecretToProxy(5001, command, payload, "NOTIFY")
-    else
-      C4:SendToProxy(5001, command, payload, "NOTIFY")
-    end
-  end, function()
-    return companion and companion.state.online
-  end, function(status)
-    C4:UpdateProperty("User Codes Status", status)
-  end)
-  -- Lock proxy capabilities persist across upgrades. Start with History and
-  -- enable the read-only Users list once the account confirms it is available.
-  for name, value in pairs({
-    has_internal_history = "True",
-    max_users = "0",
-    can_add_remove_user = "False",
-    can_edit_user = "False",
-    can_edit_user_pin = "False",
-  }) do
-    C4:SendToProxy(5001, "CAPABILITY_CHANGED", { NAME = name, VALUE = value }, "NOTIFY")
-  end
   selection = Selection.new({
     store = persist,
     provider = provider,
@@ -285,10 +355,10 @@ function OnDriverLateInit()
       C4:Unbind(C4:GetDeviceID(), Registry.INPUT)
       companion:suspend()
     end,
-    on_lists = function(accounts, account, locks, lock)
+    on_lists = function(accounts, account, locks, chosen)
       updating_selection = true
       C4:UpdatePropertyList("Schlage Account", table.concat(accounts, ","), account)
-      C4:UpdatePropertyList("Lock", table.concat(locks, ","), lock)
+      C4:UpdatePropertyList("Lock", table.concat(locks, ","), chosen)
       updating_selection = false
     end,
     on_status = function(value)
@@ -300,7 +370,9 @@ function OnDriverLateInit()
   })
   selection:refresh()
   C4:UpdateProperty("Driver Version", C4:GetDriverConfigInfo("version"))
-  companion:refresh()
+  drop_old_programming()
+  -- Asks the account for the lock's state, through Adapter:refresh.
+  lock:start()
 end
 
 function OnBindingChanged(binding)
@@ -309,9 +381,6 @@ function OnBindingChanged(binding)
       selection:binding_changed()
     end
     companion:refresh()
-  elseif binding == 5001 and companion then
-    proxy_status, proxy_identity = nil, nil
-    present(companion.state)
   end
 end
 
@@ -346,7 +415,7 @@ function ExecuteCommand(command, params)
     return
   end
   if command == "LOCK" or command == "UNLOCK" or command == "TOGGLE" then
-    intent(command)
+    lock:command(command:lower())
     return
   end
   if command == "Refresh_State" then
@@ -393,7 +462,6 @@ end
 
 function OnDriverDestroyed()
   update_settings = nil
-  programming = nil
   if selection then
     selection.alive = false
     if selection.account and selection.request_nonce then
@@ -413,7 +481,7 @@ function OnDriverDestroyed()
   end
   if companion then
     companion:cancel_management()
-    present({ online = false })
+    lock:lost()
   end
   companion = nil
 end
@@ -434,19 +502,5 @@ function OnPropertyChanged(property)
   end
   if companion and (property == "Log Mode" or property == "Log Level") then
     configure_logging()
-  end
-end
-
-function ReceivedFromProxy(binding, command, params)
-  DEBUGPRINT, DEBUG_RFN = false, false
-  if binding ~= 5001 then
-    return
-  end
-  if management and management:handle(command, params) then
-    return
-  end
-  if command == "LOCK" or command == "UNLOCK" or command == "TOGGLE" then
-    log:info("Schlage lock proxy command received: %s", command)
-    intent(command)
   end
 end

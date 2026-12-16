@@ -9,7 +9,9 @@ require("lib.utils")
 local deferred = require("deferred")
 local log = require("lib.logging")
 local persist = require("lib.persist")
+local updateSettings = require("lib.update-settings")
 
+--- One binding and the companion it is to have. A driver's own class can extend this one with fields for its `wanted`.
 --- @class CompanionNeed
 --- @field binding integer This driver's provider binding the companion belongs on.
 --- @field file string The companion's driver file, as `example_light.c4z`.
@@ -26,12 +28,15 @@ local persist = require("lib.persist")
 --- @field spares? SpareRule Which companions bound to nothing a need can take; none when nil.
 --- @field renameSpares? boolean Whether a spare taken is renamed to the need's name; it keeps its own when not.
 --- @field progress? fun(done: integer, total: integer) Called before each need is worked on.
+--- @field wanted? fun(need: CompanionNeed): boolean Asked just before a new companion is added for a need, with the
+---   need as it was given; false adds none. Not asked for a need that is kept, bound again or given a spare.
 
 --- @class CompanionResult
 --- @field kept integer Needs whose binding was already bound, left alone.
 --- @field rebound integer Needs bound again to the companion they had.
 --- @field spares integer Needs given a spare.
 --- @field added integer Needs given a new companion.
+--- @field unwanted integer Needs `wanted` answered false for, given no companion; not counted as failed.
 --- @field failed integer Needs given no companion: an add that never answered, or a bind that did not hold.
 --- @field missing string[] The driver files the controller could not add, so not on it; their needs got none.
 
@@ -45,7 +50,6 @@ local PERSIST_KEY = "Companions"
 -- Between one add and the next, so Director keeps up.
 local ADD_SPACING_MS = 5000
 local ADD_TIMEOUT_MS = 30000
-local ROOM_C4I_NAME = "roomdevice.c4i"
 
 --- @return Companions
 function Companions:new()
@@ -98,18 +102,6 @@ end
 --- @return integer
 local function roomOf(need)
   return need.room or tointeger(C4:RoomGetId())
-end
-
---- Shows a proxy in the Navigators of one room and hides it in every other.
---- @param proxyId integer
---- @param room integer
-local function showOnlyInRoom(proxyId, room)
-  for id in pairs(C4:GetDevicesByC4iName(ROOM_C4I_NAME) or {}) do
-    id = tointeger(id)
-    if id then
-      SendToDevice(id, "SET_DEVICE_HIDDEN_STATE", { PROXY_GROUP = "ALL", DEVICE_ID = proxyId, IS_HIDDEN = id ~= room })
-    end
-  end
 end
 
 --- Binds a companion to a need's binding, and reads it back from the companion, since C4:Bind answers nothing. The
@@ -165,7 +157,7 @@ local function spare(need, rule, taken)
   return lowest
 end
 
---- Adds a companion in the need's room with its name.
+--- Adds a companion in the need's room with its name and this driver's update settings.
 --- @param need CompanionNeed
 --- @return Deferred<{ id: integer, proxy: integer|nil }|nil, string> added Nil when the controller could not add the
 --- file; rejected when it never answered.
@@ -188,12 +180,13 @@ local function add(need)
         end
       end
       added = { id = deviceId, proxy = proxy or proxyOf(deviceId) }
+      updateSettings:give(deviceId)
     end
     if settled then
       -- Counted as failed, it is still this binding's: it is given the binding now when that is still free.
       if added then
         log:warn("Companions: %s was added as %s after its timeout", need.file, deviceId)
-        showOnlyInRoom(added.proxy or added.id, roomOf(need))
+        ShowOnlyInRoom(added.proxy or added.id, roomOf(need))
         if boundTo(need.binding) == nil and unbound(added.id, need.consumer) and connect(need, added.id) then
           RefreshNavs()
         end
@@ -214,10 +207,10 @@ end
 --- InstallDrivers. A binding that is already bound is left alone. Otherwise it gets the companion it had before, if
 --- that companion is still in the project and not bound to anything. If not, it gets a spare that the rule allows. If
 --- there is no spare, a new companion is added in the need's room with the need's name and shown only in that room, and
---- the next add waits ADD_SPACING_MS. An add with no answer within ADD_TIMEOUT_MS counts as failed, and setup moves on
---- to the next need. If that add answers later, its companion takes the binding if the binding is still free. Only
---- spares are renamed, and only with `renameSpares`. Nothing is unbound or removed. Navigators are refreshed at the end
---- if anything was bound.
+--- the next add waits ADD_SPACING_MS. A need `wanted` answers false for gets no new companion. An add with no answer
+--- within ADD_TIMEOUT_MS counts as failed, and setup moves on to the next need. If that add answers later, its
+--- companion takes the binding if the binding is still free. Only spares are renamed, and only with `renameSpares`.
+--- Nothing is unbound or removed. Navigators are refreshed at the end if anything was bound.
 --- @param needs CompanionNeed[]
 --- @param options? CompanionOptions
 --- @return Deferred<CompanionResult, string> result Rejected only when a setup is already running.
@@ -228,7 +221,7 @@ function Companions:setup(needs, options)
   end
   self.running = true
   --- @type CompanionResult
-  local result = { kept = 0, rebound = 0, spares = 0, added = 0, failed = 0, missing = {} }
+  local result = { kept = 0, rebound = 0, spares = 0, added = 0, unwanted = 0, failed = 0, missing = {} }
   local done = deferred.new()
   local pending, total, missing = {}, #needs, {}
   for i, need in ipairs(needs) do
@@ -254,18 +247,19 @@ function Companions:setup(needs, options)
       RefreshNavs()
     end
     log:info(
-      "Companions: %d kept, %d bound again, %d spares, %d added, %d failed, missing %s",
+      "Companions: %d kept, %d bound again, %d spares, %d added, %d not wanted, %d failed, missing %s",
       result.kept,
       result.rebound,
       result.spares,
       result.added,
+      result.unwanted,
       result.failed,
       IsEmpty(result.missing) and "none" or table.concat(result.missing, ", ")
     )
     done:resolve(result)
   end
 
-  --- @param key "rebound"|"spares"|"added"|"failed"
+  --- @param key "rebound"|"spares"|"added"|"unwanted"|"failed"
   local function count(key)
     result[key] = result[key] + 1
   end
@@ -307,6 +301,10 @@ function Companions:setup(needs, options)
     if missing[need.file] then
       return nextNeed()
     end
+    if options.wanted and not options.wanted(need) then
+      count("unwanted")
+      return nextNeed()
+    end
     return add(need):next(function(added)
       if not added then
         missing[need.file] = true
@@ -314,7 +312,7 @@ function Companions:setup(needs, options)
         return nextNeed()
       end
       taken[added.id] = true
-      showOnlyInRoom(added.proxy or added.id, roomOf(need))
+      ShowOnlyInRoom(added.proxy or added.id, roomOf(need))
       if boundTo(need.binding) ~= nil then
         -- An earlier add for this binding answered late and took it while this one was asked for.
         log:warn("Companions: binding %s was taken already; %s is left bound to nothing", need.binding, added.id)
