@@ -156,8 +156,11 @@ function Adapter:report(state)
   C4:UpdateProperty("Driver Status", state.online and "Online" or "Offline")
   C4:UpdateProperty("Lock Name", state.name or "")
   C4:UpdateProperty("Lock Model", state.model or "")
-  if changed or not state.online or state.supported == nil then
-    -- Another lock, or none: what this one showed is not that one's.
+  if changed then
+    -- Another lock: nothing the last one showed, its users and History included, is this one's.
+    lock:rebound()
+  end
+  if not state.online or state.supported == nil then
     lock:lost()
   end
   if state.online and state.supported ~= nil then

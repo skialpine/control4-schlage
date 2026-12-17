@@ -477,6 +477,7 @@ T.eq(
   "locked"
 )
 T.eq("physical lock reassignment creates no movement event", count("LOCK_STATUS_CHANGED"), movement_count)
+T.eq("nothing of the last lock stays: its battery is unknown", var("BATTERY_PERCENT"), -1)
 local old_nonce = last("REFRESH_STATE").params.NONCE
 local old_message_count = #messages
 in_init = true
