@@ -90,7 +90,7 @@ local function run(needs, options)
   return result
 end
 
---- Whether a proxy was shown in the kitchen's Navigators and hidden in the office's.
+--- Whether the kitchen, which doesn't list a proxy here, was told to show it and the office told nothing of it.
 --- @param proxy integer
 --- @return boolean
 local function shownOnlyInKitchen(proxy)
@@ -99,7 +99,7 @@ local function shownOnlyInKitchen(proxy)
     seen[line] = true
   end
   return seen[string.format("%d %d false", KITCHEN, proxy)] == true
-    and seen[string.format("%d %d true", OFFICE, proxy)] == true
+    and seen[string.format("%d %d true", OFFICE, proxy)] == nil
 end
 
 local function consumerOf(binding)
@@ -115,11 +115,39 @@ T.eq("it is bound to the binding", light and C4:GetBoundProviderDevice(light, 50
 T.eq("its proxy has the need's name", light and C4:GetDeviceDisplayName(light + 1), "Kitchen Pendant")
 T.eq("it is in this driver's room", light and C4:GetDevices({ DeviceIds = tostring(light) })[light].roomId, KITCHEN)
 table.sort(shown)
-T.eq("it is shown in the kitchen and hidden in the office", shown, {
+T.eq("its room, which doesn't list it, is told to show it, and no other room is told", shown, {
   string.format("%d %d false", KITCHEN, light + 1),
-  string.format("%d %d true", OFFICE, light + 1),
 })
 T.eq("Navigators are refreshed once", refreshed, 1)
+
+T.section("A new light, which shows in its own room only, is told nothing, so it can be moved")
+do
+  local addDevice, new = C4.AddDevice, nil
+  function C4:AddDevice(file, room, name, done)
+    return addDevice(self, file, room, name, function(id, ...)
+      new = id
+      return done(id, ...)
+    end)
+  end
+  ShimSetUIRequest(function(room, request)
+    return room == KITCHEN and request == "GET_LIGHT_DEVICES" and new and "<id>" .. new + 1 .. "</id>" or ""
+  end)
+  for _, late in ipairs({ false, true }) do
+    project()
+    companions:setup({ need(5012) })
+    if late then
+      ShimFireTimers()
+    end
+    ShimAnswerAdds()
+    ShimFireTimers()
+    local when = late and "added after its timeout" or "added in time"
+    T.truthy(when .. ": it is on its binding", consumerOf(5012))
+    T.eq(when .. ": no room is told", shown, {})
+    T.eq(when .. ": Navigators are refreshed", refreshed, 1)
+  end
+  C4.AddDevice = addDevice
+  ShimSetUIRequest(nil)
+end
 
 T.section("A need's own room is where a new one goes")
 project()

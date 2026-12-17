@@ -52,3 +52,5 @@ The low-battery push notifications from Schlage Account are unchanged.
   lock's activity.
 - Choosing a different lock in **Lock** shows none of the last lock's state,
   battery, users or History on the new one.
+- Deleting a user that changed or went away in **Schlage Home** since **Users**
+  was opened is refused, with a note to reopen **Users**.
