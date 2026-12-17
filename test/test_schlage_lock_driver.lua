@@ -113,6 +113,14 @@ local nonce = last("REFRESH_STATE").params.NONCE
 local JSON = require("JSON")
 local sequence = 0
 local reported = 0
+-- Ends the lock library's hold on a change nothing names (it waits briefly for a code use reported just after).
+local function held()
+  for name in pairs(rawget(_G, "Timer") or {}) do
+    if tostring(name):match("^Lock%.ledger%.%d+%.hold$") then
+      ShimFireTimers(name)
+    end
+  end
+end
 local function handoff(bolt, connected, battery, low, outcome, intent)
   sequence = sequence + 1
   if outcome then
@@ -184,6 +192,7 @@ local before = count("LOCK_STATUS_CHANGED")
 handoff("unlocked", true, 87, false, "confirmed", "unlock")
 T.eq("duplicate observed position produces no duplicate movement", count("LOCK_STATUS_CHANGED"), before)
 handoff("locked", true, 87, false, "confirmed", "unlock")
+held()
 T.eq(
   "subsequent reported lock also emits a live native change",
   last("LOCK_STATUS_CHANGED").params.LOCK_STATUS,
@@ -209,6 +218,7 @@ ReceivedFromProxy(5001, "UNLOCK")
 handoff("locked", true, 87, false, "unconfirmed", "unlock")
 T.eq("an unconfirmed command fails", var("COMMAND_OUTCOME"), "failed: Schlage did not confirm it")
 handoff("unlocked", true, 87, false, "unconfirmed", "unlock")
+held()
 T.eq("a failed command cannot own a later observed change", last("LOCK_STATUS_CHANGED").params.MANUAL, "true")
 before = count("LOCK_INTENT")
 ReceivedFromProxy(5002, "LOCK")
@@ -342,6 +352,7 @@ T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
 handoff("locked", true, 0, true)
 T.eq("zero battery remains known", var("BATTERY_PERCENT"), 0)
 T.eq("and low", var("LOW_BATTERY"), true)
+held()
 local movement_count = count("LOCK_STATUS_CHANGED")
 handoff("locked", false, 0, true)
 T.eq("disconnect creates no movement event", count("LOCK_STATUS_CHANGED"), movement_count)
