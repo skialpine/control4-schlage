@@ -2,6 +2,23 @@
 local Account = {}
 Account.__index = Account
 local CREDENTIALS, SESSION = "SchlageCredentials", "SchlageSession"
+-- Schlage refused the saved credentials. Kept across restarts, so a restart doesn't send a password Schlage has
+-- refused again: Cognito locks the user, Schlage Home included, after about five refusals in a row.
+local REFUSED = "SchlageCredentialsRefused"
+
+--- Keeps or clears the refusal. It only guards restarts, so a store that fails here costs at most one sign-in
+--- attempt, or one Sign In press, and never interrupts the save or the sign-in around it.
+--- @param store table
+--- @param refused boolean
+local function remember_refusal(store, refused)
+  pcall(function()
+    if refused then
+      store:set(REFUSED, { refused = true }, true)
+    else
+      store:delete(REFUSED)
+    end
+  end)
+end
 local terminal = {
   sign_in_required = true,
   unsupported_challenge = true,
@@ -122,6 +139,8 @@ function Account:enter(field, value)
   self.store:delete(SESSION)
   self.store:set(CREDENTIALS, credentials, true)
   self.credentials = credentials
+  -- Last: credentials that weren't saved keep their refusal.
+  remember_refusal(self.store, false)
   self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
   return true
 end
@@ -137,14 +156,18 @@ function Account:_later(seconds, callback)
   end)
 end
 
-function Account:_begin(mode, callback)
+function Account:_begin(mode, callback, waiters)
   if self.job then
     if callback then
       self.job.waiters[#self.job.waiters + 1] = callback
     end
     return
   end
-  local job = { generation = self.generation, waiters = callback and { callback } or {}, mode = mode }
+  waiters = waiters or {}
+  if callback then
+    waiters[#waiters + 1] = callback
+  end
+  local job = { generation = self.generation, waiters = waiters, mode = mode }
   self.job = job
   self:_cancel_timer()
   self:_status(mode == "login" and "signing_in" or "renewing")
@@ -162,6 +185,9 @@ function Account:_begin(mode, callback)
       self:_later(math.max(1, session.expires_at - self.now() - 60), function()
         self:_begin("refresh")
       end)
+      if mode == "login" then
+        remember_refusal(self.store, false)
+      end
       if mode == "refresh" then
         self.on_refreshed(self.now())
       end
@@ -173,7 +199,19 @@ function Account:_begin(mode, callback)
       end
     else
       err = err or { category = "transient_error" }
+      if mode == "refresh" and err.category == "sign_in_required" and self:has_credentials() then
+        -- A refused renewal is the session's end, not the account's: sign in once with the saved credentials, and
+        -- the requests waiting on the renewal wait on that. Only a refused sign-in waits for the installer.
+        self:_invalidate()
+        self.store:delete(SESSION)
+        self:_begin("login", nil, job.waiters)
+        return
+      end
       if terminal[err.category] then
+        -- First, so the restart guard holds even if a later step fails.
+        if mode == "login" and err.category == "sign_in_required" then
+          remember_refusal(self.store, true)
+        end
         self:_invalidate()
         self.store:delete(SESSION)
         self:_status(err.category)
@@ -209,8 +247,15 @@ function Account:start()
   if self.session then
     -- Always renew after a controller/driver restart instead of trusting a cached access token.
     self:_begin("refresh")
+  elseif self:has_credentials() and self.store:get(REFUSED, nil, true) then
+    -- Only new credentials or the installer's Sign In try a password Schlage refused.
+    self:_status("sign_in_required")
+  elseif self:has_credentials() then
+    -- No session to renew, as after a sign-in that never finished: the saved credentials sign in, so a restart
+    -- never leaves the account waiting for the installer to press Sign In.
+    self:_begin("login")
   else
-    self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
+    self:_status("credentials_required")
   end
 end
 
@@ -270,6 +315,7 @@ function Account:sign_out()
   self.credentials = {}
   self.store:delete(SESSION)
   self.store:delete(CREDENTIALS)
+  remember_refusal(self.store, false)
   self:_status("signed_out")
 end
 

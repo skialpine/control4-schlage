@@ -496,8 +496,16 @@ local ok, err, output = T.capture(function()
     {},
     JSON:encode({ __type = "NotAuthorizedException", message = table.concat(tokens, " ") })
   )
-  T.eq("revoked refresh requires installer action", properties["Driver Status"], "sign_in_required")
-  T.eq("no automatic password fallback", #requests, before_renewal + 1)
+  T.eq("a revoked refresh signs in with the saved credentials", properties["Driver Status"], "signing_in")
+  T.eq("one sign-in request", #requests, before_renewal + 2)
+  requests[#requests].callback(
+    nil,
+    400,
+    {},
+    JSON:encode({ __type = "NotAuthorizedException", message = table.concat(tokens, " ") })
+  )
+  T.eq("a refused sign-in requires installer action", properties["Driver Status"], "sign_in_required")
+  T.eq("and tries nothing more", #requests, before_renewal + 2)
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_Out" })
   T.eq("sign-out status", properties["Driver Status"], "signed_out")
   T.eq("sign-out clears credential indicator", properties["Credentials"], "Not configured")
@@ -542,6 +550,31 @@ local ok, err, output = T.capture(function()
   T.eq("credential entry recovered at startup signs in", #requests, before_pending_entry + 1)
   T.eq("recovered sign-in remains visible", properties["Driver Status"], "signing_in")
   T.eq("recovered password clears before sign-in", properties["Schlage Password"], "")
+
+  -- The reported bug: an update with saved credentials and no session waited for Sign In, and no lock had a state.
+  ShimPersistLand()
+  local before_update = #requests
+  OnDriverInit("DIT_UPDATING")
+  ShimPersistLand()
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("an update with saved credentials and no session signs in", #requests, before_update + 1)
+  T.eq("without Sign In", properties["Driver Status"], "signing_in")
+  requests[#requests].callback(
+    nil,
+    400,
+    {},
+    JSON:encode({ __type = "NotAuthorizedException", message = "synthetic refusal" })
+  )
+  T.eq("a refused sign-in asks for Sign In", properties["Driver Status"], "sign_in_required")
+  ShimPersistLand()
+  local before_refused_update = #requests
+  OnDriverInit("DIT_UPDATING")
+  ShimPersistLand()
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("an update after a refusal sends no sign-in", #requests, before_refused_update)
+  T.eq("and still asks for Sign In", properties["Driver Status"], "sign_in_required")
+  ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
+  T.eq("the installer's Sign In tries the saved credentials", #requests, before_refused_update + 1)
   OnDriverDestroyed()
 end)
 T.truthy("driver lifecycle runs", ok, err)
