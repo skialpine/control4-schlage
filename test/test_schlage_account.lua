@@ -143,6 +143,8 @@ b:ensure(function(_, err)
 end)
 T.eq("stopped automatic auth", #pending, 9)
 T.section("A restart with saved credentials and no session signs in")
+-- No refusal is kept: b's is covered at the end.
+durable.SchlageCredentialsRefused = nil
 local c = Account.new(options())
 c:start()
 T.eq("signs in", pending[10].mode, "login")
@@ -235,4 +237,39 @@ T.eq(
   durable.SchlageCredentials.username,
   unconfigured.credentials.username
 )
+T.section("A password Schlage refused is not tried again at a restart")
+for key in pairs(durable) do
+  durable[key] = nil
+end
+local first = Account.new(options())
+first:enter("username", "refused@example.invalid")
+first:enter("password", "old-synthetic")
+first:sign_in(done)
+pending[#pending].callback(nil, { category = "sign_in_required" })
+T.truthy("the refusal is kept", durable.SchlageCredentialsRefused)
+first:destroy()
+local tried = #pending
+local restarted = Account.new(options())
+restarted:start()
+T.eq("a restart sends no refused password", #pending, tried)
+T.eq("and asks for Sign In", restarted.status, "sign_in_required")
+restarted:sign_in(done)
+T.eq("the installer's Sign In tries it", pending[#pending].mode, "login")
+pending[#pending].callback(session())
+T.eq("a sign-in that succeeds clears the refusal", durable.SchlageCredentialsRefused, nil)
+restarted:destroy()
+durable.SchlageSession = nil
+durable.SchlageCredentialsRefused = { refused = true }
+local reentered = Account.new(options())
+reentered:enter("password", "new-synthetic")
+T.eq("new credentials clear the refusal", durable.SchlageCredentialsRefused, nil)
+reentered:destroy()
+tried = #pending
+local fresh = Account.new(options())
+fresh:start()
+T.eq("so a restart signs in with them", #pending, tried + 1)
+T.eq("with the new password", pending[#pending].input.password, "new-synthetic")
+durable.SchlageCredentialsRefused = { refused = true }
+fresh:sign_out()
+T.eq("sign-out clears the refusal", durable.SchlageCredentialsRefused, nil)
 T.finish()

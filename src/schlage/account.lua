@@ -2,6 +2,9 @@
 local Account = {}
 Account.__index = Account
 local CREDENTIALS, SESSION = "SchlageCredentials", "SchlageSession"
+-- Schlage refused the saved credentials. Kept across restarts, so a restart doesn't send a password Schlage has
+-- refused again: Cognito locks the user, Schlage Home included, after about five refusals in a row.
+local REFUSED = "SchlageCredentialsRefused"
 local terminal = {
   sign_in_required = true,
   unsupported_challenge = true,
@@ -121,6 +124,7 @@ function Account:enter(field, value)
   self:_invalidate()
   self.store:delete(SESSION)
   self.store:set(CREDENTIALS, credentials, true)
+  self.store:delete(REFUSED)
   self.credentials = credentials
   self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
   return true
@@ -162,6 +166,9 @@ function Account:_begin(mode, callback, waiters)
       session.account_username = self.credentials.username
       self.session, self.retry_at, self.attempts = session, nil, 0
       self.store:set(SESSION, session, true)
+      if mode == "login" then
+        self.store:delete(REFUSED)
+      end
       self:_status("signed_in")
       self:_later(math.max(1, session.expires_at - self.now() - 60), function()
         self:_begin("refresh")
@@ -184,6 +191,9 @@ function Account:_begin(mode, callback, waiters)
         self.store:delete(SESSION)
         self:_begin("login", nil, job.waiters)
         return
+      end
+      if mode == "login" and err.category == "sign_in_required" then
+        self.store:set(REFUSED, { refused = true }, true)
       end
       if terminal[err.category] then
         self:_invalidate()
@@ -221,6 +231,9 @@ function Account:start()
   if self.session then
     -- Always renew after a controller/driver restart instead of trusting a cached access token.
     self:_begin("refresh")
+  elseif self:has_credentials() and self.store:get(REFUSED, nil, true) then
+    -- Only new credentials or the installer's Sign In try a password Schlage refused.
+    self:_status("sign_in_required")
   elseif self:has_credentials() then
     -- No session to renew, as after a sign-in that never finished: the saved credentials sign in, so a restart
     -- never leaves the account waiting for the installer to press Sign In.
@@ -286,6 +299,7 @@ function Account:sign_out()
   self.credentials = {}
   self.store:delete(SESSION)
   self.store:delete(CREDENTIALS)
+  self.store:delete(REFUSED)
   self:_status("signed_out")
 end
 

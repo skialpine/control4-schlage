@@ -95,6 +95,10 @@ The account driver SHALL renew tokens before expiry, preserve a valid refresh to
 - **WHEN** the controller restarts with saved credentials and no stored refresh token
 - **THEN** the driver attempts one sign-in with the saved credentials, without the installer pressing Sign In.
 
+#### Scenario: Restart after the saved credentials were refused
+- **WHEN** the controller restarts after Schlage refused the saved credentials, and no different credentials were entered and no sign-in succeeded since
+- **THEN** the driver sends no sign-in and reports that installer sign-in is required, so restarts can't lock the Schlage account.
+
 #### Scenario: Refresh token revoked
 - **WHEN** Cognito permanently rejects the stored refresh token
 - **THEN** the driver invalidates the session, takes companions offline, and attempts one sign-in with the saved credentials.

@@ -7,7 +7,8 @@
 - Schlage Account signs in again by itself with its saved email and password
   after a driver update or controller restart, instead of waiting for **Sign
   In**, which left every lock without a state. When Schlage refuses the saved
-  credentials it stops and asks for **Sign In**; a network error retries later.
+  credentials it stops and asks for **Sign In**, and a restart doesn't try them
+  again; a network error retries later.
 
 ## v2026120302-beta.1 - 2026-12-03
 
