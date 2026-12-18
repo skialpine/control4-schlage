@@ -237,6 +237,60 @@ T.eq(
   durable.SchlageCredentials.username,
   unconfigured.credentials.username
 )
+fail_session_delete = false
+T.section("The refusal never interrupts a save or a sign-in, and unsaved credentials keep it")
+local marker_fails = true
+local guarded = options()
+guarded.store = {
+  get = store.get,
+  set = function(self, key, value, encrypted)
+    if marker_fails and key == "SchlageCredentialsRefused" then
+      error("synthetic refusal write failure")
+    end
+    if value.password == "unsaved-again" then
+      error("synthetic persistence failure")
+    end
+    store.set(self, key, value, encrypted)
+  end,
+  delete = function(self, key)
+    if marker_fails and key == "SchlageCredentialsRefused" then
+      error("synthetic refusal cleanup failure")
+    end
+    store.delete(self, key)
+  end,
+}
+local kept = Account.new(guarded)
+T.truthy(
+  "a refusal that can't be cleared doesn't stop the edit",
+  pcall(kept.enter, kept, "username", "kept@example.invalid")
+)
+T.eq("the saved email and the active one agree", durable.SchlageCredentials.username, kept.credentials.username)
+kept:enter("password", "kept-synthetic")
+local heard
+kept:sign_in(function(_, err)
+  heard = err and err.category
+end)
+pending[#pending].callback(nil, { category = "sign_in_required" })
+T.eq("a refusal that can't be kept still ends the sign-in", kept.status, "sign_in_required")
+T.eq("and its waiter hears it", heard, "sign_in_required")
+local signed
+kept:sign_in(function(value)
+  signed = value ~= nil
+end)
+pending[#pending].callback(session())
+T.eq("a refusal that can't be cleared still signs in", kept.status, "signed_in")
+T.truthy("and its waiter hears it", signed)
+T.truthy("sign-out with a refusal that can't be cleared still signs out", pcall(kept.sign_out, kept))
+T.eq("signed out", kept.status, "signed_out")
+kept:enter("username", "kept@example.invalid")
+kept:enter("password", "kept-synthetic")
+marker_fails = false
+kept:sign_in(done)
+pending[#pending].callback(nil, { category = "sign_in_required" })
+T.truthy("the refusal is kept", durable.SchlageCredentialsRefused)
+T.falsy("a password that can't be saved", pcall(kept.enter, kept, "password", "unsaved-again"))
+T.truthy("keeps the refusal of the saved one", durable.SchlageCredentialsRefused)
+kept:destroy()
 T.section("A password Schlage refused is not tried again at a restart")
 for key in pairs(durable) do
   durable[key] = nil

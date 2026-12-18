@@ -5,6 +5,20 @@ local CREDENTIALS, SESSION = "SchlageCredentials", "SchlageSession"
 -- Schlage refused the saved credentials. Kept across restarts, so a restart doesn't send a password Schlage has
 -- refused again: Cognito locks the user, Schlage Home included, after about five refusals in a row.
 local REFUSED = "SchlageCredentialsRefused"
+
+--- Keeps or clears the refusal. It only guards restarts, so a store that fails here costs at most one sign-in
+--- attempt, or one Sign In press, and never interrupts the save or the sign-in around it.
+--- @param store table
+--- @param refused boolean
+local function remember_refusal(store, refused)
+  pcall(function()
+    if refused then
+      store:set(REFUSED, { refused = true }, true)
+    else
+      store:delete(REFUSED)
+    end
+  end)
+end
 local terminal = {
   sign_in_required = true,
   unsupported_challenge = true,
@@ -124,8 +138,9 @@ function Account:enter(field, value)
   self:_invalidate()
   self.store:delete(SESSION)
   self.store:set(CREDENTIALS, credentials, true)
-  self.store:delete(REFUSED)
   self.credentials = credentials
+  -- Last: credentials that weren't saved keep their refusal.
+  remember_refusal(self.store, false)
   self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
   return true
 end
@@ -166,13 +181,13 @@ function Account:_begin(mode, callback, waiters)
       session.account_username = self.credentials.username
       self.session, self.retry_at, self.attempts = session, nil, 0
       self.store:set(SESSION, session, true)
-      if mode == "login" then
-        self.store:delete(REFUSED)
-      end
       self:_status("signed_in")
       self:_later(math.max(1, session.expires_at - self.now() - 60), function()
         self:_begin("refresh")
       end)
+      if mode == "login" then
+        remember_refusal(self.store, false)
+      end
       if mode == "refresh" then
         self.on_refreshed(self.now())
       end
@@ -192,10 +207,11 @@ function Account:_begin(mode, callback, waiters)
         self:_begin("login", nil, job.waiters)
         return
       end
-      if mode == "login" and err.category == "sign_in_required" then
-        self.store:set(REFUSED, { refused = true }, true)
-      end
       if terminal[err.category] then
+        -- First, so the restart guard holds even if a later step fails.
+        if mode == "login" and err.category == "sign_in_required" then
+          remember_refusal(self.store, true)
+        end
         self:_invalidate()
         self.store:delete(SESSION)
         self:_status(err.category)
@@ -299,7 +315,7 @@ function Account:sign_out()
   self.credentials = {}
   self.store:delete(SESSION)
   self.store:delete(CREDENTIALS)
-  self.store:delete(REFUSED)
+  remember_refusal(self.store, false)
   self:_status("signed_out")
 end
 
