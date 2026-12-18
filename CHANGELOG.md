@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2026121701-beta.1 - 2026-12-17
 
 ### Fixed
 
@@ -9,6 +9,24 @@
   In**, which left every lock without a state. When Schlage refuses the saved
   credentials it stops and asks for **Sign In**, and a restart doesn't try them
   again; a network error retries later.
+
+## v2026120317-beta.1 - 2026-12-03
+
+### Added
+
+- **Manage Lock** on the Door Lock tile shows the lock's Schlage activity and
+  its keypad users. On supported locks you can add, rename, change the PIN of,
+  disable, re-enable and delete keypad users. Each change is read back from the
+  lock before Control4 confirms it; when one fails, **Manage Lock → History**
+  says why. Access schedules and use notifications stay in Schlage Home.
+
+### Changed
+
+- Schlage Account signs in as soon as both the email and the password are saved
+  in Properties, in either order. When locks can't be found yet, **Set Up
+  Locks** explains how to sign in for the first time.
+- Both driver packages and their Composer Documentation tabs use SkiAlpine Labs
+  branding.
 
 ## v2026120302-beta.1 - 2026-12-03
 
