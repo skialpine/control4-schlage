@@ -1,10 +1,23 @@
 """Composer classification and Navigator proxy declarations."""
 
+import re
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+EMBED = re.compile(r"^\s*<!--\s*#embed\s+(\S+)\s*-->\s*$")
+
+
+def load_driver(path: Path) -> ET.Element:
+    """Parse a driver.xml with its #embed fragments in place, as the build has it."""
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        match = EMBED.match(line)
+        lines.append(
+            (path.parent / match[1]).read_text(encoding="utf-8") if match else line
+        )
+    return ET.fromstring("".join(lines))
 
 
 class ComposerClassificationTest(unittest.TestCase):
@@ -13,7 +26,7 @@ class ComposerClassificationTest(unittest.TestCase):
         # standalone; the lock must instantiate Control4's external lock proxy.
         for name in ("schlage_account", "schlage_lock"):
             with self.subTest(driver=name):
-                driver = ET.parse(ROOT / "drivers" / name / "driver.xml").getroot()
+                driver = load_driver(ROOT / "drivers" / name / "driver.xml")
                 self.assertEqual(driver.findtext("controlmethod"), "ip")
                 self.assertEqual(driver.findtext("control"), "lua_gen")
                 self.assertEqual(driver.findtext("driver"), "DriverWorks")
@@ -53,15 +66,15 @@ class ComposerClassificationTest(unittest.TestCase):
                     )
                     self.assertEqual(connection.findtext("consumer"), "False")
                     self.assertEqual(connection.findtext("type"), "2")
-                    self.assertEqual(
-                        driver.findtext("capabilities/has_internal_history"), "True"
-                    )
+                    # lib.lock declares every capability off and sends
+                    # has_internal_history and the user ones at start;
+                    # test/test_schlage_lock_driver.lua checks what it sends.
                     self.assertEqual(driver.findtext("capabilities/max_users"), "0")
                     self.assertTrue(
                         all(
                             cap.text == "False"
                             for cap in driver.findall("capabilities/*")
-                            if cap.tag not in ("has_internal_history", "max_users")
+                            if cap.tag != "max_users"
                         )
                     )
                     self.assertEqual(
