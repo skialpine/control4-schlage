@@ -137,14 +137,18 @@ function Account:_later(seconds, callback)
   end)
 end
 
-function Account:_begin(mode, callback)
+function Account:_begin(mode, callback, waiters)
   if self.job then
     if callback then
       self.job.waiters[#self.job.waiters + 1] = callback
     end
     return
   end
-  local job = { generation = self.generation, waiters = callback and { callback } or {}, mode = mode }
+  waiters = waiters or {}
+  if callback then
+    waiters[#waiters + 1] = callback
+  end
+  local job = { generation = self.generation, waiters = waiters, mode = mode }
   self.job = job
   self:_cancel_timer()
   self:_status(mode == "login" and "signing_in" or "renewing")
@@ -173,6 +177,14 @@ function Account:_begin(mode, callback)
       end
     else
       err = err or { category = "transient_error" }
+      if mode == "refresh" and err.category == "sign_in_required" and self:has_credentials() then
+        -- A refused renewal is the session's end, not the account's: sign in once with the saved credentials, and
+        -- the requests waiting on the renewal wait on that. Only a refused sign-in waits for the installer.
+        self:_invalidate()
+        self.store:delete(SESSION)
+        self:_begin("login", nil, job.waiters)
+        return
+      end
       if terminal[err.category] then
         self:_invalidate()
         self.store:delete(SESSION)
@@ -209,8 +221,12 @@ function Account:start()
   if self.session then
     -- Always renew after a controller/driver restart instead of trusting a cached access token.
     self:_begin("refresh")
+  elseif self:has_credentials() then
+    -- No session to renew, as after a sign-in that never finished: the saved credentials sign in, so a restart
+    -- never leaves the account waiting for the installer to press Sign In.
+    self:_begin("login")
   else
-    self:_status(self:has_credentials() and "ready_to_sign_in" or "credentials_required")
+    self:_status("credentials_required")
   end
 end
 

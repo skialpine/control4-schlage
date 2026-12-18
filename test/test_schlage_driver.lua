@@ -496,8 +496,16 @@ local ok, err, output = T.capture(function()
     {},
     JSON:encode({ __type = "NotAuthorizedException", message = table.concat(tokens, " ") })
   )
-  T.eq("revoked refresh requires installer action", properties["Driver Status"], "sign_in_required")
-  T.eq("no automatic password fallback", #requests, before_renewal + 1)
+  T.eq("a revoked refresh signs in with the saved credentials", properties["Driver Status"], "signing_in")
+  T.eq("one sign-in request", #requests, before_renewal + 2)
+  requests[#requests].callback(
+    nil,
+    400,
+    {},
+    JSON:encode({ __type = "NotAuthorizedException", message = table.concat(tokens, " ") })
+  )
+  T.eq("a refused sign-in requires installer action", properties["Driver Status"], "sign_in_required")
+  T.eq("and tries nothing more", #requests, before_renewal + 2)
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_Out" })
   T.eq("sign-out status", properties["Driver Status"], "signed_out")
   T.eq("sign-out clears credential indicator", properties["Credentials"], "Not configured")
