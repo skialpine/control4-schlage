@@ -54,3 +54,9 @@ The low-battery push notifications from Schlage Account are unchanged.
   battery, users or History on the new one.
 - Deleting a user that changed or went away in **Schlage Home** since **Users**
   was opened is refused, with a note to reopen **Users**.
+- **Set Up Locks** shows a lock it adds in the chosen room's Navigators and no
+  longer hides it in every other room.
+- Schlage Account no longer copies the Schlage Lock driver onto the controller
+  at every start when the project has no lock yet. **Set Up Locks** installs it
+  before adding the first lock; to add one by hand, import `schlage_lock.c4z` as
+  before if Composer doesn't list it.

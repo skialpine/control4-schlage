@@ -73,6 +73,11 @@ local function enter(name, value)
   Properties[name] = value
   OnPropertyChanged(name)
 end
+-- lib.embedded as the build writes it for this package, which embeds the lock driver.
+function C4:GetDriverFileName()
+  return "schlage_account.c4z"
+end
+package.loaded["lib.embedded"] = F.builtEmbedded('["schlage_account.c4z"] = { "' .. LOCK_PACKAGE .. '" },')
 local ok, err, output = T.capture(function()
   dofile("drivers/schlage_account/driver.lua")
   in_init = true
@@ -84,11 +89,11 @@ local ok, err, output = T.capture(function()
   local install = F.captureTcpClient()
   OnDriverLateInit("DIT_ADDING")
   T.eq(
-    "startup installs the carried lock archive in the controller store",
+    "startup leaves the lock archive to Set Up Locks while no lock uses it",
     ShimFiles("C4Z_ROOT")[LOCK_PACKAGE],
-    "embedded lock package"
+    nil
   )
-  T.eq("startup only installs the file when there are no lock instances", #install.writes, 0)
+  T.eq("startup asks Director for nothing while no lock uses it", #install.writes, 0)
   install.restore()
   local battery_event_id = require("lib.events"):getEvents().schlage_account.daily_low_battery.eventId
   T.eq(

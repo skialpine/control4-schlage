@@ -18,6 +18,8 @@ local Updates = require("schlage.updates")
 local Diagnostics = require("schlage.diagnostics")
 local BatteryAlert = require("schlage.battery_alert")
 local Events = require("lib.events")
+local companions = require("lib.companions")
+local embedded = require("lib.embedded")
 local Setup = require("schlage.setup")
 local SetupPage = require("lib.ui.page")
 local setupParams = require("lib.ui.page-params")
@@ -332,6 +334,9 @@ local function save_pending_credentials()
 end
 
 function OnDriverLateInit()
+  -- Set Up Locks adds only the locks the installer picks, with setup rather than setupNew, so no lock is recorded at
+  -- start: begin is owed only so the record exists.
+  companions:begin()
   presentation_ready = true
   C4:UpdateProperty("Driver Status", "initializing")
   C4:UpdateProperty("Credentials", "Loading")
@@ -607,12 +612,9 @@ function OnDriverLateInit()
   elseif credentials_changed ~= nil then
     account:start()
   end
-  local coordinator = Updates.coordinator()
-  if not coordinator or coordinator == C4:GetDeviceID() then
-    InstallDrivers({ { name = "schlage_lock.c4z" } }):next(nil, function()
-      log:warn("Could not install the Schlage Lock package carried by the account")
-    end)
-  end
+  -- Updates the Schlage Lock driver the project uses to the one this package embeds. Set Up Locks installs it before
+  -- adding the first lock.
+  embedded:install()
 end
 
 function OnPropertyChanged(property)

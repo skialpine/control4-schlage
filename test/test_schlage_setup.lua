@@ -161,8 +161,17 @@ T.truthy("the same-room retry cannot be previewed", setup:preview({ { id = bindi
 T.eq("no second add after a bind failure", ShimPendingAdds(), 0)
 
 binding, attempt = plan_device("slow-add", "Test late add")
+result = nil
 setup:apply(attempt.token, receive)
-ShimFireTimers("Companions.Add." .. tostring(binding))
+-- The library numbers each add's timeout timer after the binding: fire only this binding's.
+local add_timers = {}
+for name in pairs(rawget(_G, "Timer") or {}) do
+  if type(name) == "string" and name:find("Companions.Add." .. tostring(binding) .. ".", 1, true) == 1 then
+    add_timers[#add_timers + 1] = name
+  end
+end
+T.eq("one add is under way for the slow lock", #add_timers, 1)
+ShimFireTimers(unpack(add_timers))
 T.eq("timed-out add requires inspection", result, { added = 0, kept = 0, incomplete = 1, needs_attention = true })
 T.truthy("a retry in a different room is blocked", setup:preview({ { id = binding, room = GARAGE } }).error)
 T.eq("only the original Director request remains", ShimPendingAdds(), 1)

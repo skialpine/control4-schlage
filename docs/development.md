@@ -23,9 +23,11 @@ IDs before the restore runs. The template restores persisted events and clears
 unused dynamic event IDs on that driver instance.
 
 Copier's `embedded_drivers` answer packages the lock inside the account.
-The shared GitHub updater fetches the account archive, and the account calls
-the shared installer in LateInit to install the carried lock archive. The
-standalone lock archive is also built for Composer imports.
+The shared GitHub updater fetches the account archive. In LateInit the account
+calls the template's `embedded:install()`, which updates the project's existing
+Schlage Lock items to the lock archive it carries; Set Up Locks installs that
+archive before it adds the first lock. The standalone lock archive is also
+built for Composer imports.
 
 `Makefile.local` selects the OSS distribution. The shared build skips the
 DriverCentral listing for OSS-only projects. CI uploads OSS artifacts and passes
