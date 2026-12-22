@@ -94,6 +94,29 @@ T.eq("checks are not continuous", #e.calls, 1)
 e.advance(21660)
 T.eq("next automatic check is six hours later", #e.calls, 2)
 
+T.section("A lock driver update that failed is tried again, and says so")
+e = fixture()
+local installs = {}
+e.manager.install_lock = function()
+  installs[#installs + 1] = deferred.new()
+  return installs[#installs]
+end
+e.manager:start()
+e.advance(60)
+e.calls[1].result:resolve({})
+T.eq("tried once the account is current", #installs, 1)
+T.falsy("without holding the check open", e.manager.active)
+installs[1]:reject("Error 111: refused")
+T.eq("a failure shows", e.last(), "Schlage Lock update failed; run Check for Updates to try again")
+e.advance(21660)
+e.calls[2].result:resolve({})
+T.eq("the next check tries again", #installs, 2)
+installs[2]:resolve({})
+T.eq("and a success leaves the result", e.last(), "Up to date")
+e.manager:check(true)
+e.calls[3].result:resolve({ "schlage_account.c4z" })
+T.eq("an account update carries its own", #installs, 2)
+
 T.section("Off, prerelease, command deferral, and the account coordinator")
 e = fixture()
 e.enabled = "Off"

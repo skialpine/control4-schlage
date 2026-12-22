@@ -182,6 +182,13 @@ T.eq(
   C4:GetDevices({ DeviceIds = tostring(late_child) })[late_child].roomId,
   FRONT
 )
+T.truthy("the lock shows as assigned", setup:state().locks[1].assigned)
+C4:Unbind(late_child, 5002)
+T.eq(
+  "once that companion is gone, the lock can be set up again",
+  setup:preview({ { id = binding, room = FRONT } }).error,
+  nil
+)
 
 T.section("Signing out while the last placement is pending is reported as interrupted")
 binding, attempt = plan_device("during-signout", "Test sign-out")

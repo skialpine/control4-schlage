@@ -74,9 +74,10 @@ local failures = {
 local moved = { Locked = "locked", Deadlocked = "locked", Unlocked = "unlocked" }
 
 --- @param err string|nil
+--- @param default string|nil
 --- @return string
-local function reason(err)
-  return reasons[err] or "Schlage refused the keypad change"
+local function reason(err, default)
+  return reasons[err] or default or "Schlage refused the keypad change"
 end
 
 -- schlage_lock's adapter: its transport is the account driver, through the companion subscription.
@@ -93,7 +94,16 @@ function Adapter:send(cmd)
     return lock:answered(cmd.id, "refused", "the driver is not started")
   end
   local state = companion.state
-  self.pending = { id = cmd.id, intent = cmd.op, before = Adapter.said(state) }
+  -- The account reports only its newest command, so one for the other way hears no more: it ends here if the lock
+  -- shows it done, or with the lock's own change.
+  local other = cmd.op == "lock" and "unlock" or "lock"
+  if self.pending[other] then
+    self:answer(other, "accepted")
+  end
+  -- A command made again before its outcome came shares that outcome.
+  local ids = self.pending[cmd.op] and self.pending[cmd.op].ids or {}
+  ids[#ids + 1] = cmd.id
+  self.pending[cmd.op] = { ids = ids, before = Adapter.said(state) }
   C4:SendToProxy(Registry.INPUT, "LOCK_INTENT", {
     CHILD = tostring(C4:GetDeviceID()),
     NONCE = companion.subscription,
@@ -114,11 +124,23 @@ function Adapter.said(state)
   return table.concat({ state.outcome or "", state.intent or "", tostring(state.reported or "") }, "/")
 end
 
+--- Answer every command waiting on `intent`.
+--- @param intent LockOp
+--- @param answer LockAnswer
+--- @param why string|nil
+function Adapter:answer(intent, answer, why)
+  local ids = self.pending[intent].ids
+  self.pending[intent] = nil
+  for _, id in ipairs(ids) do
+    lock:answered(id, answer, why)
+  end
+end
+
 --- The command's outcome, as the account reported it with `state`.
 --- @param state table
 function Adapter:outcome(state)
-  local pending = self.pending
-  if not pending or state.intent ~= pending.intent then
+  local pending = self.pending[state.intent]
+  if not pending then
     return
   end
   local outcome = state.outcome or "none"
@@ -127,20 +149,13 @@ function Adapter:outcome(state)
     return
   end
   pending.before = nil
-  if outcome == "queued" or outcome == "pending" then
-    if not pending.accepted then
-      pending.accepted = true
-      lock:answered(pending.id, "accepted")
-    end
-  elseif outcome == "confirmed" then
-    self.pending = nil
-    if not pending.accepted then
-      lock:answered(pending.id, "accepted")
-    end
+  if outcome == "confirmed" then
+    -- Only now: the library confirms a command for where the lock already shows on "accepted", and one the account
+    -- has only queued may still fail. Until then the command stays pending.
+    self:answer(state.intent, "accepted")
   elseif failures[outcome] or outcome:match("^rejected: ") then
-    self.pending = nil
-    lock:answered(
-      pending.id,
+    self:answer(
+      state.intent,
       "refused",
       failures[outcome] or ("Schlage refused it: " .. outcome:gsub("^rejected: ", ""))
     )
@@ -166,8 +181,8 @@ function Adapter:report(state)
   if state.online and state.supported ~= nil then
     lock:report({ status = state.bolt or "unknown", battery = state.battery, lowBattery = state.low_battery })
     self:outcome(state)
-  elseif self.pending then
-    self.pending = nil
+  else
+    self.pending = {}
   end
 end
 
@@ -207,6 +222,10 @@ end
 --- @param change LockUserChange
 --- @param done fun(answer: LockChangeAnswer)
 local function change_user(change, done)
+  if not (companion and companion.state.online) then
+    -- The account this driver is now connected to may speak for a lock that was not chosen here.
+    return done({ refused = "the lock is offline" })
+  end
   local desired, diff = change.desired or {}, change.diff or {}
   local enabled
   if change.action ~= "delete" then
@@ -215,7 +234,11 @@ local function change_user(change, done)
   read_management("keypad", function(rows, err)
     local row = rows and rows[1]
     if not rows or (change.action ~= "delete" and not row) then
-      return done({ refused = reason(err), forbidden = err == "keypad_forbidden" })
+      return done({
+        refused = reason(err),
+        forbidden = err == "keypad_forbidden",
+        unsure = err == "keypad_unconfirmed",
+      })
     end
     if change.action == "delete" then
       return done({ user = { key = change.key } })
@@ -232,13 +255,15 @@ local function change_user(change, done)
   })
 end
 
+local NO_HISTORY = "Schlage did not return it"
+
 --- The lock's activity, as History reads it.
 --- @param since number
 --- @param done fun(entries: LockHistoryEntry[]|nil, reason: string|nil)
 local function read_history(since, done)
   read_management("history", function(rows, err)
     if not rows then
-      return done(nil, reason(err))
+      return done(nil, err ~= "management_unavailable" and reason(err, NO_HISTORY) or NO_HISTORY)
     end
     local entries = {}
     for _, row in ipairs(rows) do
@@ -254,6 +279,8 @@ lock = Lock.new(
   setmetatable({
     users = { read = read_users, change = change_user },
     history = read_history,
+    -- The commands waiting for the account's outcome, by intent.
+    pending = {},
   }, Adapter),
   {
     api = 1,

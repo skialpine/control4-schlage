@@ -108,7 +108,7 @@ Drivers folder.
 | A lock is missing                          | Run **Discover Locks** on the account, then **Refresh Available Locks** on the companion. A lock assigned to another companion is unavailable for a second assignment.         |
 | A lock shows offline                       | Check that the lock is reachable in Schlage Home and that the controller has internet access. Use **Last Update** on the companion to check when its status was last received. |
 | Navigator has no lock tile                 | Check the generic Door Lock's relay connection and room visibility, then refresh Navigators.                                                                                   |
-| A command shows **Unconfirmed**            | Check the lock in Schlage Home or at the door before trying again. A delayed report can leave the outcome unconfirmed.                                                         |
+| **Command Outcome** shows `failed`         | Check the lock in Schlage Home or at the door before trying again. A lock that reports late can still have moved.                                                              |
 
 If sign-in still fails, run **Check Crypto** and note the **Crypto Status**
 value when requesting support. Use **Renew Session** to check an existing

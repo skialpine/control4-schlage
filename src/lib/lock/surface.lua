@@ -54,6 +54,11 @@ function Surface.start()
       Surface.variable(v.name, v.initial)
     end
   end
+  -- A command under way when the driver last stopped has no outcome any more.
+  local outcome = values:getValue("COMMAND_OUTCOME").value
+  if outcome == "queued" or outcome == "pending" then
+    Surface.outcome("none")
+  end
 end
 
 --- Show a report's state.
@@ -65,9 +70,11 @@ function Surface.status(status, label, online)
   Surface.variable("ONLINE", online)
   Surface.variable("LOCK_STATE", status)
   Surface.variable("JAMMED", status == "jammed")
-  if online then
-    Surface.property("Last Update", os.date("%Y-%m-%d %H:%M:%S", math.floor(C4:GetTime() / 1000)) --[[@as string]])
-  end
+end
+
+--- The lock reported its state now, changed or not.
+function Surface.heard()
+  Surface.property("Last Update", os.date("%Y-%m-%d %H:%M:%S", math.floor(C4:GetTime() / 1000)) --[[@as string]])
 end
 
 --- Show the battery.

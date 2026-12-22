@@ -157,6 +157,11 @@ bridge:request(binding, "LOCK_INTENT", { CHILD = "200", NONCE = "obsolete", ACTI
 T.eq("obsolete child subscription cannot issue intents", routed, nil)
 bridge:request(binding, "LOCK_INTENT", { CHILD = "200", NONCE = "current", ACTION = "UNLOCK", ID = "unrelated-target" })
 T.eq("target derives from actual binding, not supplied ID", routed, { "cloud-1", "UNLOCK" })
+bridge:outcome("cloud-1", "rejected: offline", "unlock")
+local told = JSON:decode(packet.params.JSON).reported
+bridge:outcome("cloud-1", "rejected: offline", "unlock")
+data = JSON:decode(packet.params.JSON)
+T.eq("a repeated refusal reads as a new one", { data.outcome, data.reported }, { "rejected: offline", told + 1 })
 T.excludes("raw cloud secrets stripped", packet.params.JSON, "sentinel")
 bridge:stale()
 data = JSON:decode(packet.params.JSON)

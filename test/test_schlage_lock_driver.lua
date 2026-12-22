@@ -245,6 +245,37 @@ ReceivedFromProxy(5001, "UNLOCK")
 handoff("locked", true, 87, false, "pending", "unlock")
 handoff("unlocked", true, 87, false, "confirmed", "unlock")
 
+T.section("A command for where the lock already shows is confirmed only once Schlage confirms it")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("unlocked", true, 87, false, "queued", "unlock")
+T.eq("queued is not confirmed", var("COMMAND_OUTCOME"), "pending")
+handoff("unlocked", true, 87, false, "pending", "unlock")
+T.eq("nor is sent", var("COMMAND_OUTCOME"), "pending")
+handoff("unlocked", true, 87, false, "unconfirmed", "unlock")
+T.eq("a later failure shows", var("COMMAND_OUTCOME"), "failed: Schlage did not confirm it")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("unlocked", true, 87, false, "queued", "unlock")
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
+T.eq("and a confirmation confirms it", var("COMMAND_OUTCOME"), "confirmed")
+ReceivedFromProxy(5001, "UNLOCK")
+reported = reported - 1
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
+T.eq("the last command's outcome told again settles nothing", var("COMMAND_OUTCOME"), "pending")
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
+T.eq("its own does", var("COMMAND_OUTCOME"), "confirmed")
+-- Commands made before the last one's outcome: each is answered, so none runs out and fires Command failed.
+ReceivedFromProxy(5001, "UNLOCK")
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
+local Lock = require("lib.lock")
+T.eq("a repeated command leaves none open", #Lock.made[#Lock.made].ledger.requests, 0)
+ReceivedFromProxy(5001, "UNLOCK")
+ReceivedFromProxy(5001, "LOCK")
+handoff("locked", true, 87, false, "confirmed", "lock")
+T.eq("nor does its opposite, which the account reports nothing more of", #Lock.made[#Lock.made].ledger.requests, 0)
+ReceivedFromProxy(5001, "UNLOCK")
+handoff("unlocked", true, 87, false, "confirmed", "unlock")
+
 T.section("The real lock driver sends PINs only through the secret Users notification")
 ReceivedFromProxy(5001, "REQUEST_USERS")
 local users_request = last("MANAGEMENT_READ").params
@@ -413,6 +444,77 @@ ReceivedFromProxy(5001, "DELETE_USER", { USER_ID = last("USERS").params:match("<
 T.neq("a delete during another read without PINs reads again", last("MANAGEMENT_READ").params.REQUEST, held_read)
 answer_users()
 T.eq("the delete is sent at once, not held for a later read", count("SCHLAGE_KEYPAD_CHANGE"), before_delete + 1)
+
+T.section("Native add sends the name and PIN, and shows the user Schlage made")
+-- The last delete is answered first: one keypad change runs at a time.
+delete_request = last("SCHLAGE_KEYPAD_CHANGE").params
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = delete_request.NONCE,
+  KIND = delete_request.KIND,
+  REQUEST = delete_request.REQUEST,
+  JSON = JSON:encode({ rows = {} }),
+})
+records = "[]"
+ReceivedFromProxy(5001, "REQUEST_USERS")
+answer_users()
+ReceivedFromProxy(5001, "ADD_USER", { USER_NAME = "Tom & Ann", PASSCODE = "024680", IS_ACTIVE = "true" })
+local add_request = last("SCHLAGE_KEYPAD_CHANGE").params
+T.eq("the add names no code", JSON:decode(add_request.JSON), {
+  action = "add",
+  name = "Tom & Ann",
+  pin = "024680",
+  enabled = true,
+})
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = add_request.NONCE,
+  KIND = add_request.KIND,
+  REQUEST = add_request.REQUEST,
+  JSON = JSON:encode({
+    rows = { { id = "new-code", name = "Tom & Ann", enabled = true, pin = "024680", revision = "r1" } },
+  }),
+})
+T.eq("Navigator hears of the user", last("USER_ADDED").params.PASSCODE, "024680")
+records = '[{"accesscodeId":"new-code","friendlyName":"Tom & Ann","accessCode":"024680"}]'
+answer_users()
+T.contains("a name with & leaves Users well formed", last("USERS").params, "<user_name>Tom &amp; Ann</user_name>")
+
+T.section("A History read that fails says so in History's words")
+for _, failure_name in ipairs({ "management_unavailable", "malformed_response" }) do
+  ReceivedFromProxy(5001, "REQUEST_HISTORY")
+  local history_request = last("MANAGEMENT_READ").params
+  ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+    SOURCE = "42",
+    NONCE = history_request.NONCE,
+    KIND = history_request.KIND,
+    REQUEST = history_request.REQUEST,
+    JSON = JSON:encode({ error = failure_name }),
+  })
+  T.contains(failure_name, last("HISTORY").params, "history: Schlage did not return it")
+end
+
+T.section("A change Schlage has not confirmed does not read as failed")
+Properties["Last Command Result"] = ""
+ReceivedFromProxy(5001, "ADD_USER", { USER_NAME = "Visitor", PASSCODE = "135790", IS_ACTIVE = "true" })
+local unsure_request = last("SCHLAGE_KEYPAD_CHANGE").params
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = unsure_request.NONCE,
+  KIND = unsure_request.KIND,
+  REQUEST = unsure_request.REQUEST,
+  JSON = JSON:encode({ error = "keypad_unconfirmed" }),
+})
+T.contains("it says so", properties["Last Command Result"], "Adding Visitor not confirmed: ")
+
+T.section("Nothing changes a user while the lock is offline")
+handoff("unlocked", false, 87, false)
+local changes_sent = count("SCHLAGE_KEYPAD_CHANGE")
+Properties["Last Command Result"] = ""
+ReceivedFromProxy(5001, "ADD_USER", { USER_NAME = "Visitor", PASSCODE = "135790", IS_ACTIVE = "true" })
+T.eq("the add goes nowhere", count("SCHLAGE_KEYPAD_CHANGE"), changes_sent)
+T.eq("and says why", properties["Last Command Result"], "Adding Visitor failed: the lock is offline")
+handoff("unlocked", true, 87, false)
 
 T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
 handoff("locked", true, 0, true)

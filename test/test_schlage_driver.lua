@@ -578,6 +578,42 @@ local ok, err, output = T.capture(function()
   OnDriverLateInit("DIT_UPDATING")
   T.eq("an update after a refusal sends no sign-in", #requests, before_refused_update)
   T.eq("and still asks for Sign In", properties["Driver Status"], "sign_in_required")
+
+  -- The lock driver is updated even when the account cannot start, and again by a check that finds it current.
+  local embedded, installed, prepared = require("lib.embedded"), 0, {}
+  local original_install, original_prepare = embedded.install, embedded.prepare
+  local github, Account = require("lib.github-updater"), require("schlage.account")
+  local original_updates, original_account = github.updateAll, Account.new
+  local listed = C4.GetDevicesByC4iName
+  function embedded:install()
+    installed = installed + 1
+  end
+  function embedded:prepare(files)
+    prepared[#prepared + 1] = files
+    return require("deferred").new():resolve({})
+  end
+  function github:updateAll()
+    return require("deferred").new():resolve({})
+  end
+  ExecuteCommand("Check_for_Updates")
+  T.eq("a check installs no lock driver the project does not use", prepared, {})
+  function C4:GetDevicesByC4iName(name)
+    return name == LOCK_PACKAGE and { [201] = "Existing lock" } or listed(self, name)
+  end
+  ExecuteCommand("Check_for_Updates")
+  T.eq("and tries the one it uses", prepared, { { LOCK_PACKAGE } })
+  C4.GetDevicesByC4iName = listed
+  Account.new = function()
+    error("synthetic storage failure")
+  end
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("the account reports its storage", properties["Driver Status"], "storage_error")
+  T.eq("and still updates the lock driver", installed, 1)
+  Account.new, github.updateAll = original_account, original_updates
+  embedded.install, embedded.prepare = original_install, original_prepare
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
   T.eq("the installer's Sign In tries the saved credentials", #requests, before_refused_update + 1)
   OnDriverDestroyed()

@@ -101,6 +101,7 @@ function Updates.new(options)
     status = options.status or function() end,
     checked = options.checked or function() end,
     announce = options.announce or function() end,
+    install_lock = options.install_lock,
     generation = 0,
     running = false,
   }, Updates)
@@ -212,6 +213,9 @@ function Updates:check(manual)
     if manual then
       self.announce(message)
     end
+    if message == "Up to date" then
+      self:update_lock(manual)
+    end
     if self.setting("Automatic Updates") == "On" then
       self:later(21600, false)
     end
@@ -227,6 +231,30 @@ function Updates:check(manual)
   end)
   if not ok then
     finish(false)
+  end
+end
+
+-- The account's own update carries the lock driver, which a start installs. One that failed then is tried again here,
+-- and says so. It does not hold up the check: Director may never answer.
+function Updates:update_lock(manual)
+  if not self.install_lock then
+    return
+  end
+  local generation = self.generation
+  local function failed()
+    if self.running and generation == self.generation and not self.active then
+      local message = "Schlage Lock update failed; run Check for Updates to try again"
+      self.status(message)
+      if manual then
+        self.announce(message)
+      end
+    end
+  end
+  local ok, install = pcall(self.install_lock)
+  if not ok then
+    failed()
+  elseif install then
+    install:next(nil, failed)
   end
 end
 

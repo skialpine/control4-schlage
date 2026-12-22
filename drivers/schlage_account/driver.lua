@@ -460,6 +460,12 @@ function OnDriverLateInit()
     announce = function(value)
       print("Schlage updates: " .. value)
     end,
+    install_lock = function()
+      -- Only a lock driver the project uses: Set Up Locks installs it before the first one.
+      if next(C4:GetDevicesByC4iName("schlage_lock.c4z") or {}) ~= nil then
+        return embedded:prepare({ "schlage_lock.c4z" })
+      end
+    end,
   })
   update_settings:sync()
   updater:start()
@@ -515,6 +521,7 @@ function OnDriverLateInit()
   })
   if not ok then
     status("storage_error")
+    embedded:install()
     return
   end
   account = value

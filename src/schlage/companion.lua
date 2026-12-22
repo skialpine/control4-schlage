@@ -24,11 +24,19 @@ function Companion.new(options)
   }, Companion)
 end
 
+-- Every interrupted request is answered. A keypad change may have happened.
+local function answer_interrupted(interrupted)
+  for _, pending in pairs(interrupted) do
+    pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
+  end
+end
+
 function Companion:suspend()
-  self:cancel_management()
+  local interrupted = self:cancel_management()
   self.subscription, self.sequence, self.account = self.nonce(), 0, 0
   self.state = { online = false, bolt = "unknown", outcome = "none" }
   self.on_state(self.state)
+  answer_interrupted(interrupted)
 end
 
 function Companion:refresh()
@@ -41,11 +49,8 @@ function Companion:refresh()
   if account and account ~= 0 then
     self.send(self.subscription)
   end
-  -- Every interrupted request is answered, after the new subscription is asked for, as an answer may make a
-  -- new request at once. A keypad change may have happened.
-  for _, pending in pairs(interrupted) do
-    pending.callback(nil, pending.kind == "keypad" and "keypad_unconfirmed" or "management_unavailable")
-  end
+  -- After the new subscription is asked for, as an answer may make a new request at once.
+  answer_interrupted(interrupted)
 end
 
 function Companion:cancel_management()
@@ -67,8 +72,13 @@ function Companion:read_management(kind, callback, change)
     if kind == "keypad" then
       return callback(nil, "keypad_busy")
     end
-    -- A read with PINs answers for one without. One without gives way to a newer one, whose caller waits for it.
+    -- A read with PINs answers for one without, whose caller hears it too. One without gives way to a newer one, whose caller waits for it.
     if kind == "users_probe" and previous.kind == "users" then
+      local first = previous.callback
+      previous.callback = function(rows, err)
+        first(rows, err)
+        callback(rows, err)
+      end
       return
     end
     previous.timer.cancel()
@@ -78,7 +88,7 @@ function Companion:read_management(kind, callback, change)
     local pending = self.management[slot]
     if pending and pending.request == request then
       self.management[slot] = nil
-      callback(nil, kind == "keypad" and "keypad_unconfirmed" or "transport_error")
+      pending.callback(nil, kind == "keypad" and "keypad_unconfirmed" or "transport_error")
     end
   end)
   self.management[slot] = { kind = kind, request = request, callback = callback, timer = timer }

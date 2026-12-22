@@ -3,8 +3,7 @@
 The project was originally scaffolded from Finite Labs template v0.9.74, commit
 `4aabee67ddc8ac71602e6d6367b41794e831f022`, using Copier 9.11.3 with
 `vendor_modules="bitn crypto"`, OSS documentation, and cloud diagnostics off.
-The current pin is **v0.9.129**, commit
-`462f91e89f86f3428974a97622469f9720081578`, updated with Copier 9.19.1.
+The current pin is `_commit` in `.copier-answers.yml`.
 The published GitHub repository is `skialpine/control4-schlage`.
 
 The shared logger enables raw Control4 dumps at Ultra with Print, and shared

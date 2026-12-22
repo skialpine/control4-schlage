@@ -194,8 +194,9 @@ provider = account_id
 companion:refresh()
 companion:read_management("users", receive)
 local user_request = outgoing[#outgoing]
-companion:read_management("users_probe", function()
-  error("an availability probe must not replace an explicit list")
+local probed
+companion:read_management("users_probe", function(rows)
+  probed = rows and #rows
 end)
 T.eq("users probe leaves the explicit PIN request in flight", outgoing[#outgoing], user_request)
 T.falsy(
@@ -212,11 +213,19 @@ T.truthy(
     { rows = { { id = "sample", pin = "0042" } } }
   )
 )
+T.eq("the probe is answered by the same reply, not left waiting", probed, 1)
 T.eq("PIN is forwarded only in the matching reply", replies[4].rows[1].pin, "0042")
 T.eq("completed requests retain no PIN rows", next(companion.management), nil)
 companion:read_management("users", receive)
 companion:refresh()
 T.eq("refresh completes the interrupted Users request", replies[5].err, "management_unavailable")
+local joined_err
+companion:read_management("users", function() end)
+companion:read_management("users_probe", function(_, err)
+  joined_err = err
+end)
+clock.run(45000)
+T.eq("a probe that joined a read hears its timeout", joined_err, "transport_error")
 local probe_err
 companion:read_management("users_probe", function(_, err)
   probe_err = err
@@ -225,8 +234,16 @@ companion:refresh()
 T.eq("refresh answers a background probe too, so it is not left waiting", probe_err, "management_unavailable")
 companion:read_management("history", receive)
 companion:suspend()
+T.eq("suspending a lock answers its outstanding request", replies[6].err, "management_unavailable")
 clock.run(45000)
-T.eq("suspending a lock discards its outstanding request", #replies, 5)
+T.eq("once", #replies, 6)
+companion:refresh()
+local change_err
+companion:read_management("keypad", function(_, err)
+  change_err = err
+end)
+companion:suspend()
+T.eq("a keypad change under way may have happened", change_err, "keypad_unconfirmed")
 companion:refresh()
 companion:read_management("keypad", function(_, err)
   T.eq("interrupted keypad operation needs readback in Schlage Home", err, "keypad_unconfirmed")
