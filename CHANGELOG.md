@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Schlage Account frees the memory of each Schlage cloud request once it is
+  done. Before, it kept about 10 KB for every poll until the driver restarted,
+  about 54 MB a day at a 15-second polling interval.
+
 ## v2026121701-beta.1 - 2026-12-17
 
 ### Fixed

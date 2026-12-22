@@ -62,9 +62,10 @@ function GetCommandParamList(commandName, paramName)
   if success == true then
     return ret
   elseif success == false then
-    print("GetCommandParamList error: ", ret, commandName, paramName)
     if ON_HANDLER_ERROR then
       ON_HANDLER_ERROR("GCPL." .. commandName, ret)
+    else
+      print("GetCommandParamList error: ", ret, commandName, paramName)
     end
   end
 end
@@ -129,23 +130,60 @@ function GetDriverVersion(filename)
   return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
 end
 
---- Replaces a file in the current FileSetDir folder, and puts its old contents back when the write doesn't take.
+--- Writes a file in the current FileSetDir folder and reports whether it reads back. The vendored FileWrite returns
+--- nothing, and C4:FileWrite can raise after the file is already gone, so both are contained here.
 --- @param filename string
 --- @param contents string
---- @return boolean written Whether the file now holds `contents`.
+--- @return boolean written
+local function writeAndCheck(filename, contents)
+  local ok, written = pcall(function()
+    FileWrite(filename, contents, true)
+    return FileRead(filename) == contents
+  end)
+  return ok and written == true
+end
+
+--- Replaces a file in the current FileSetDir folder, or raises if it doesn't end up holding `contents`. The vendored
+--- FileWrite deletes the file before it writes, so the old contents are first copied to `<filename>.bak` and read
+--- back. The copy is removed once the new contents, or the old ones put back after a failed write, read back. When
+--- neither does, the copy stays and the error names it.
+--- @param filename string
+--- @param contents string
 local function replaceFile(filename, contents)
-  local previous = C4:FileExists(filename) and FileRead(filename) or nil
-  FileWrite(filename, contents, true)
-  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
-  if FileRead(filename) == contents then
-    return true
+  local backup = filename .. ".bak"
+  local previous = nil
+  if C4:FileExists(backup) then
+    -- An earlier restoration failed, so the copy holds the last contents that read back.
+    previous = FileRead(backup)
+  elseif C4:FileExists(filename) then
+    previous = FileRead(filename)
+    if not writeAndCheck(backup, previous) then
+      pcall(C4.FileDelete, C4, backup)
+      error(string.format("failed to write %s: couldn't save a copy of the old file first", filename), 0)
+    end
   end
-  if previous ~= nil then
-    FileWrite(filename, previous, true)
-  else
-    C4:FileDelete(filename)
+  if writeAndCheck(filename, contents) then
+    if previous ~= nil then
+      pcall(C4.FileDelete, C4, backup)
+    end
+    return
   end
-  return false
+  if previous == nil then
+    pcall(C4.FileDelete, C4, filename)
+    error(string.format("failed to write %s", filename), 0)
+  end
+  if writeAndCheck(filename, previous) then
+    pcall(C4.FileDelete, C4, backup)
+    error(string.format("failed to write %s; the old file was put back", filename), 0)
+  end
+  error(
+    string.format(
+      "failed to write %s or put the old file back; the old file is saved as %s in the controller's driver store",
+      filename,
+      backup
+    ),
+    0
+  )
 end
 
 --- The request that asks Director to update every driver of a file in the project to the copy in the driver store.
@@ -172,10 +210,11 @@ end
 
 --- @class DriverPackage
 --- @field name string The driver's file name, such as `example_light.c4z`.
---- @field body? string The .c4z file's contents. When nil, the copy this driver carries in its package is used.
+--- @field firstUse? boolean Allow an unused store copy with no readable version to be refreshed before the first add.
+--- @field body? string The .c4z file's contents. When nil, the copy this driver embeds in its package is used.
 
--- The folder in a host's package where `make package` puts the drivers it carries.
-local CARRIED_DIR = "c4z"
+-- The folder in a host's package where `make package` puts the drivers it embeds.
+local EMBEDDED_DIR = "c4z"
 
 --- Returns a driver version as a number. Versions are build dates, such as 20261125.
 --- @param version string|nil
@@ -184,8 +223,8 @@ local function versionNumber(version)
   return tonumber(string.match(tostring(version or ""), "^%d+$") or "")
 end
 
---- Returns the contents to install for a package, or nil when there is nothing to install. If the store has a copy but
---- none of its drivers has been added yet, there is no version to compare, so the copy is left alone.
+--- Returns the contents to install for a package, or nil when there is nothing to install. A store copy with no readable
+--- version is left alone unless preparing for first use.
 --- @param package DriverPackage
 --- @return string|nil body
 local function bodyToInstall(package)
@@ -193,13 +232,16 @@ local function bodyToInstall(package)
     return package.body
   end
   local unpacked = versionNumber(GetDriverVersion(package.name))
-  local carried = versionNumber(C4:GetDriverConfigInfo("version"))
+  local embedded = versionNumber(C4:GetDriverConfigInfo("version"))
   UnlockC4ZRoot()
   C4:FileSetDir("C4Z_ROOT")
-  if C4:FileExists(package.name) and (unpacked == nil or carried == nil or unpacked >= carried) then
+  if
+    C4:FileExists(package.name)
+    and (embedded == nil or (unpacked == nil and not package.firstUse) or (unpacked ~= nil and unpacked >= embedded))
+  then
     return nil
   end
-  C4:FileSetDir("C4Z", CARRIED_DIR)
+  C4:FileSetDir("C4Z", EMBEDDED_DIR)
   local body = FileRead(package.name)
   return not IsEmpty(body) and body or nil
 end
@@ -216,9 +258,7 @@ local function writePackages(packages)
       C4:FileSetDir("C4Z_ROOT")
       -- The file can already match if an earlier install wrote it but Director's update was lost.
       if FileRead(package.name) ~= body then
-        if not replaceFile(package.name, body) then
-          error(string.format("failed to write %s", package.name), 0)
-        end
+        replaceFile(package.name, body)
         log:info("Put %s in the controller's driver store", package.name)
       end
       table.insert(written, package.name)
@@ -229,11 +269,14 @@ end
 
 --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
 --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
---- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
---- project's devices run an older version than this driver. If a write fails, the file keeps its old contents and
---- nothing is sent to Director. Director is asked about one file at a time, because it drops requests still queued on a
---- closed socket. This driver's own file goes last, because updating it reloads this driver. Leaves the current folder
---- set to the driver store, as GetDriverVersion does.
+--- the embedded copy. Install it when missing, when older, or on first use if the store version is unknown
+--- and the embedded version is known. A file being replaced is first copied to `<name>.bak` in
+--- the store. If the new file doesn't read back, the old contents are put back and nothing is sent to Director; the
+--- copy is kept, and the error names it, only when the old contents don't read back either. Director is
+--- asked about one file at a time, because it drops requests still queued on a closed socket. An update that fails
+--- stops the rest, and a later run asks about them again: GetDriverVersion keeps reporting the old version until
+--- Director updates the project. This driver's own file goes last, because updating it reloads this driver. Leaves the
+--- current folder set to the driver store, as GetDriverVersion does.
 --- @param packages DriverPackage[]
 --- @return Deferred<string[], string> installed Resolves with the files written, after Director answers each update or
 --- after this driver's own update is sent.
@@ -404,6 +447,136 @@ function SendUIRequest(id, request, tParams)
   return C4Call("SendUIRequest", id, request, tParams)
 end
 
+local ROOM_C4I_NAME = "roomdevice.c4i"
+
+-- A room's own connections for its thermostat, and the thermostat proxy's end of both.
+local ROOM_THERMOSTAT_BINDINGS = {
+  { id = 12, class = "TEMPERATURE", name = "Temperature" },
+  { id = 13, class = "TEMPERATURE_CONTROL", name = "Temperature Control" },
+}
+local THERMOSTAT_ROOM_BINDING = 7000
+
+--- @return integer[] roomIds Every room in the project.
+local function allRooms()
+  local ids = {}
+  for key in pairs(C4:GetDevicesByC4iName(ROOM_C4I_NAME) or {}) do
+    ids[#ids + 1] = tointeger(key)
+  end
+  return ids
+end
+
+--- Shows a proxy in the Navigators of one room and hides it in every other. Use KeepOnlyInRoom instead: this tells
+--- every room, and a room that is told stores for every light in the project whether it shows there, so each of those
+--- lights is hidden in a room it is moved to later.
+--- @param proxyId integer The proxy to show.
+--- @param roomId integer The room to show it in.
+function ShowOnlyInRoom(proxyId, roomId)
+  for _, id in ipairs(allRooms()) do
+    SendToDevice(id, "SET_DEVICE_HIDDEN_STATE", { PROXY_GROUP = "ALL", DEVICE_ID = proxyId, IS_HIDDEN = id ~= roomId })
+  end
+end
+
+-- The lists a room's Navigators show devices in, as the room answers GET_<list>_DEVICES: what it hides is left out.
+local ROOM_LISTS = { "LIGHT", "BLIND", "COMFORT", "SECURITY", "WATCH", "LISTEN", "CAMERA", "POOL" }
+
+--- @param proxyId integer
+--- @param roomId integer
+--- @return boolean shown Whether one of the room's lists has the proxy.
+local function isShownIn(proxyId, roomId)
+  local entry = string.format("<id>%d</id>", proxyId)
+  for _, list in ipairs(ROOM_LISTS) do
+    if tostring(SendUIRequest(roomId, "GET_" .. list .. "_DEVICES", {})):find(entry, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Shows a proxy in a room's Navigators when none of the room's lists has it, as for a button tile, which shows in no
+--- room by itself. No other room is told anything, so a thermostat still shows in every room. A room that is told also
+--- stores every light's state, as ShowOnlyInRoom says, so one that already shows the proxy is not told.
+--- @param proxyId integer The proxy to show.
+--- @param roomId integer The room to show it in.
+function ShowInRoom(proxyId, roomId)
+  if not isShownIn(proxyId, roomId) then
+    SendToDevice(roomId, "SET_DEVICE_HIDDEN_STATE", { PROXY_GROUP = "ALL", DEVICE_ID = proxyId, IS_HIDDEN = false })
+  end
+end
+
+--- Keeps a proxy to one room: shown in its Navigators and in no other room's, and connected to no other room, so every
+--- other room's Temperature and Temperature Control connection bound to it is freed. One bound to another thermostat is
+--- left alone, as are the given room's own. Only a room that shows it wrongly is told, as a room keeps what it is told
+--- when the item is moved, and then also stores every light's state, as ShowOnlyInRoom says.
+--- @param proxyId integer The proxy to keep to the room.
+--- @param roomId integer The room to keep it to.
+function KeepOnlyInRoom(proxyId, roomId)
+  for _, id in ipairs(allRooms()) do
+    local hidden = id ~= roomId
+    if isShownIn(proxyId, id) == hidden then
+      SendToDevice(id, "SET_DEVICE_HIDDEN_STATE", { PROXY_GROUP = "ALL", DEVICE_ID = proxyId, IS_HIDDEN = hidden })
+    end
+    for _, binding in ipairs(ROOM_THERMOSTAT_BINDINGS) do
+      if hidden and tointeger(C4:GetBoundProviderDevice(id, binding.id)) == proxyId then
+        log:debug("Freeing room %s's %s connection from %s", id, binding.class, proxyId)
+        C4:Unbind(id, binding.id)
+      end
+    end
+  end
+end
+
+--- Keeps this driver's thermostat proxy, the first if it has several, only in the room the item is in now, as
+--- KeepOnlyInRoom does, connects it to that room where the room has no thermostat, and refreshes Navigators, which show
+--- a room change only then. It prints what it did, and what keeps the room from using the thermostat: another one it
+--- has, or no room connection on this driver, as on a floor thermostat, which it then doesn't try to connect. A driver
+--- with no proxy or no room changes nothing and prints that. For the thermostat's action "Show Only in This Room",
+--- which the integrator runs.
+function KeepOnlyInThisRoom()
+  local proxyId, roomId = tointeger((C4:GetProxyDevices())), tointeger(C4:RoomGetId())
+  local missing = (proxyId or 0) == 0 and "proxy" or (roomId or 0) == 0 and "room"
+  if missing then
+    log:print("No room was changed: this driver has no %s", missing)
+    return
+  end
+  KeepOnlyInRoom(proxyId, roomId)
+  if GetDeviceBindings(proxyId)[THERMOSTAT_ROOM_BINDING] == nil then
+    RefreshNavs()
+    log:print(
+      "%s now shows only in %s; it has no connection for a room, so no room uses it as its thermostat",
+      C4:GetDeviceDisplayName(proxyId),
+      C4:GetDeviceDisplayName(roomId)
+    )
+    return
+  end
+  local others, unconnected = {}, false
+  for _, binding in ipairs(ROOM_THERMOSTAT_BINDINGS) do
+    if tointeger(C4:GetBoundProviderDevice(roomId, binding.id)) == 0 then
+      C4:Bind(proxyId, THERMOSTAT_ROOM_BINDING, roomId, binding.id, binding.class)
+    end
+    local bound = tointeger(C4:GetBoundProviderDevice(roomId, binding.id))
+    if bound == 0 then
+      unconnected = true
+    elseif bound ~= proxyId then
+      others[#others + 1] = binding.name
+    end
+  end
+  RefreshNavs()
+  local but = ""
+  if unconnected then
+    but = "; the room couldn't be connected to it"
+  elseif #others > 0 then
+    but = string.format(
+      "; another thermostat has this room's %s, so change it in Composer if this one should",
+      table.concat(others, " and ")
+    )
+  end
+  log:print(
+    "%s now shows only in %s and is connected to no other room%s",
+    C4:GetDeviceDisplayName(proxyId),
+    C4:GetDeviceDisplayName(roomId),
+    but
+  )
+end
+
 --- @type LRUCache<string,table<string,ExtendedDeviceDefinition>>
 local devicesCache = LRUCache:new(1000, 180)
 
@@ -430,8 +603,6 @@ end
 --- @field deviceId DeviceId
 --- @field displayName string
 --- @field ignoreRoomName? boolean Whether to ignore the room name prefix for this device.
-
-local ROOM_C4I_NAME = "roomdevice.c4i"
 
 --- Normalizes a C4i name filter so the same set of names is one string, whatever its order or form.
 --- @param c4iNames? string[]|string
@@ -993,6 +1164,27 @@ function TableDeepCopy(t, seen)
     copy = t
   end
   return copy
+end
+
+--- Shallow-merges keys from `overlay` onto a copy of `base`.
+--- Neither input is modified. Nested tables are assigned by reference.
+--- A non-table argument is treated as empty. Keys in `overlay` replace keys in `base`.
+--- @param base? table Table whose keys are copied first.
+--- @param overlay? table Table whose keys replace those from `base`.
+--- @return table merged A new table containing the merged keys.
+function TableMerge(base, overlay)
+  local merged = {}
+  if type(base) == "table" then
+    for k, v in pairs(base) do
+      merged[k] = v
+    end
+  end
+  if type(overlay) == "table" then
+    for k, v in pairs(overlay) do
+      merged[k] = v
+    end
+  end
+  return merged
 end
 
 --- Produces a list containing only unique values from the input table.

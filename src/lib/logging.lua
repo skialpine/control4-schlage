@@ -361,7 +361,7 @@ end
 function Log:_log(level, sLogText, numArgs, args)
   if level == self.LogLevel.PRINT or (self:isEnabled() and self._logLevel >= level) then
     args = fixFormatArgs(numArgs, args)
-    if type(sLogText) == "string" then
+    if type(sLogText) == "string" and numArgs > 0 then
       sLogText = string.format(sLogText, unpack(args, 1, numArgs))
     end
 
@@ -415,4 +415,20 @@ function Log:_getLogPrefix(level)
   return prefix .. (self:_getLevelPrefix(level) or "")
 end
 
-return Log:new()
+local log = Log:new()
+
+-- The vendored dispatchers, timers and WebSocket, and deferred, catch a Lua error in a driver's callback and hand it
+-- to these hooks. Cloud Monitoring wraps them while it is enabled.
+ON_HANDLER_ERROR = ON_HANDLER_ERROR or function(source, err)
+  log:error("%s Lua error: %s", source, err)
+end
+
+ON_TIMER_ERROR = ON_TIMER_ERROR or function(timerId, err)
+  log:error("Timer %s Lua error: %s", timerId, err)
+end
+
+ON_UNHANDLED_REJECTION = ON_UNHANDLED_REJECTION or function(err)
+  log:error("Unhandled promise rejection: %s", err)
+end
+
+return log

@@ -208,6 +208,8 @@ function Bridge:publish(binding, device, id)
   end
   local outcome = self.outcomes[id]
   snapshot.outcome, snapshot.intent = outcome and outcome.outcome or "none", outcome and outcome.intent or ""
+  -- Counts the outcomes reported, so a lock can tell a repeat of the same outcome from the last one.
+  snapshot.reported = outcome and outcome.count or 0
   for child, subscription in pairs(self.children) do
     if subscription.binding == binding then
       if self:is_bound(binding, child) then
@@ -253,7 +255,8 @@ function Bridge:update(device)
 end
 
 function Bridge:outcome(id, outcome, intent)
-  self.outcomes[id] = { outcome = outcome, intent = intent }
+  local last = self.outcomes[id]
+  self.outcomes[id] = { outcome = outcome, intent = intent, count = (last and last.count or 0) + 1 }
   local binding = self.registry:binding(id)
   if binding then
     self:publish(binding.bindingId, self.registry.devices[id], id)

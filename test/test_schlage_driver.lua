@@ -73,6 +73,11 @@ local function enter(name, value)
   Properties[name] = value
   OnPropertyChanged(name)
 end
+-- lib.embedded as the build writes it for this package, which embeds the lock driver.
+function C4:GetDriverFileName()
+  return "schlage_account.c4z"
+end
+package.loaded["lib.embedded"] = F.builtEmbedded('["schlage_account.c4z"] = { "' .. LOCK_PACKAGE .. '" },')
 local ok, err, output = T.capture(function()
   dofile("drivers/schlage_account/driver.lua")
   in_init = true
@@ -84,11 +89,11 @@ local ok, err, output = T.capture(function()
   local install = F.captureTcpClient()
   OnDriverLateInit("DIT_ADDING")
   T.eq(
-    "startup installs the carried lock archive in the controller store",
+    "startup leaves the lock archive to Set Up Locks while no lock uses it",
     ShimFiles("C4Z_ROOT")[LOCK_PACKAGE],
-    "embedded lock package"
+    nil
   )
-  T.eq("startup only installs the file when there are no lock instances", #install.writes, 0)
+  T.eq("startup asks Director for nothing while no lock uses it", #install.writes, 0)
   install.restore()
   local battery_event_id = require("lib.events"):getEvents().schlage_account.daily_low_battery.eventId
   T.eq(
@@ -573,6 +578,42 @@ local ok, err, output = T.capture(function()
   OnDriverLateInit("DIT_UPDATING")
   T.eq("an update after a refusal sends no sign-in", #requests, before_refused_update)
   T.eq("and still asks for Sign In", properties["Driver Status"], "sign_in_required")
+
+  -- The lock driver is updated even when the account cannot start, and again by a check that finds it current.
+  local embedded, installed, prepared = require("lib.embedded"), 0, {}
+  local original_install, original_prepare = embedded.install, embedded.prepare
+  local github, Account = require("lib.github-updater"), require("schlage.account")
+  local original_updates, original_account = github.updateAll, Account.new
+  local listed = C4.GetDevicesByC4iName
+  function embedded:install()
+    installed = installed + 1
+  end
+  function embedded:prepare(files)
+    prepared[#prepared + 1] = files
+    return require("deferred").new():resolve({})
+  end
+  function github:updateAll()
+    return require("deferred").new():resolve({})
+  end
+  ExecuteCommand("Check_for_Updates")
+  T.eq("a check installs no lock driver the project does not use", prepared, {})
+  function C4:GetDevicesByC4iName(name)
+    return name == LOCK_PACKAGE and { [201] = "Existing lock" } or listed(self, name)
+  end
+  ExecuteCommand("Check_for_Updates")
+  T.eq("and tries the one it uses", prepared, { { LOCK_PACKAGE } })
+  C4.GetDevicesByC4iName = listed
+  Account.new = function()
+    error("synthetic storage failure")
+  end
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
+  T.eq("the account reports its storage", properties["Driver Status"], "storage_error")
+  T.eq("and still updates the lock driver", installed, 1)
+  Account.new, github.updateAll = original_account, original_updates
+  embedded.install, embedded.prepare = original_install, original_prepare
+  OnDriverInit("DIT_UPDATING")
+  OnDriverLateInit("DIT_UPDATING")
   ExecuteCommand("LUA_ACTION", { ACTION = "Sign_In" })
   T.eq("the installer's Sign In tries the saved credentials", #requests, before_refused_update + 1)
   OnDriverDestroyed()

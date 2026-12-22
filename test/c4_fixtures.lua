@@ -362,11 +362,84 @@ function F.repoRoot()
   return root
 end
 
+--- lib.embedded as the build writes it, loaded fresh, with `list` in place of its #embedded-drivers line: Lua table
+--- entries, as `["host.c4z"] = { "driver.c4z" },`. For a host's own tests of what it does at start.
+--- @param list string
+--- @return Embedded
+function F.builtEmbedded(list)
+  local file = assert(io.open(F.repoRoot() .. "/src/lib/embedded.lua"))
+  local source = file:read("*a")
+  file:close()
+  local filled, n = source:gsub("%-%- #embedded%-drivers", function()
+    return list
+  end)
+  assert(n == 1, "src/lib/embedded.lua has no #embedded-drivers line")
+  return assert(loadstring(filled, "@embedded.lua"))()
+end
+
+--- The hosts the embedded_drivers answer of an answers file names, each once, in order. The answers file folds a long
+--- answer onto indented lines, which are read as part of it.
+--- @param text string The answers file.
+--- @return string[]
+function F.embeddedHosts(text)
+  local found, value = false, {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    if found and line:match("^%s+%S") then
+      value[#value + 1] = line
+    elseif found then
+      break
+    elseif line:match("^embedded_drivers:") then
+      found, value[1] = true, line:sub(#"embedded_drivers:" + 1)
+    end
+  end
+  local hosts, seen = {}, {}
+  for host in table.concat(value, " "):gsub("['\"]", ""):gmatch("([^%s:]+):%S+") do
+    if not seen[host] then
+      seen[host], hosts[#hosts + 1] = true, host
+    end
+  end
+  return hosts
+end
+
+--- The capabilities of a driver.xml, by name, as C4:GetCapabilityById answers them: an element's text, a nested
+--- element's inner XML, "" for an empty one.
+--- @param xml string
+--- @return table<string, string>
+function F.capabilities(xml)
+  local caps = {}
+  local body = xml:match("<capabilities>(.-)</capabilities>")
+  if not body then
+    return caps
+  end
+  local at = 1
+  while true do
+    local s, e, name, attrs = body:find("<([%w_]+)([^>]*)>", at)
+    if not s then
+      break
+    end
+    if attrs:sub(-1) == "/" then
+      caps[name] = ""
+      at = e + 1
+    else
+      local close, closeEnd = body:find("</" .. name .. ">", e + 1, true)
+      if not close then
+        break
+      end
+      caps[name] = body:sub(e + 1, close - 1)
+      at = closeEnd + 1
+    end
+  end
+  return caps
+end
+
 --- Answer the driver config reads the shim leaves out, minimum_os_version and version, from a
 --- driver.xml, as Director answers them from the driver's own, and run the driver on the OS it asks for.
+--- C4:GetCapabilityById answers its capabilities.
 --- @param xml string
 --- @return fun() restore Puts the shim's answer back.
 function F.answerConfig(xml)
+  local priorCaps = ShimCapabilities()
+  ShimSetCapabilities(F.capabilities(xml))
   local prior = C4.GetDriverConfigInfo
   function C4:GetDriverConfigInfo(section)
     if section == "minimum_os_version" or section == "version" then
@@ -389,6 +462,7 @@ function F.answerConfig(xml)
   return function()
     C4.GetDriverConfigInfo = prior
     C4.GetVersionInfo = priorVersion
+    ShimSetCapabilities(priorCaps)
   end
 end
 
@@ -396,10 +470,14 @@ end
 --- so the driver can UpdateProperty its own properties.
 --- @param xml string
 function F.seedProperties(xml)
+  local entities = { lt = "<", gt = ">", quot = '"', apos = "'", amp = "&" }
+  local function text(value)
+    return (value:gsub("&(%a+);", entities))
+  end
   for block in xml:gmatch("<property>(.-)</property>") do
     local name = block:match("<name>(.-)</name>")
     if name then
-      Properties[name] = block:match("<default>(.-)</default>") or ""
+      Properties[text(name)] = text(block:match("<default>(.-)</default>") or "")
     end
   end
 end

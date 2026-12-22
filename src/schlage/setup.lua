@@ -66,6 +66,10 @@ function Setup:state()
       local binding = device.supported and bridge.registry:binding(id)
       if binding then
         local assigned = not bridge.catalog:available(nil, id)
+        if assigned and attention[attention_key(bridge.registry.scope, binding.bindingId)] then
+          -- A driver holds the lock, so a late or unfinished add needs no inspection any more.
+          record_attempt(bridge.registry.scope, binding.bindingId, false)
+        end
         rows[#rows + 1] = {
           id = binding.bindingId,
           name = lock_name(device),

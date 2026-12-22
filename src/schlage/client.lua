@@ -303,7 +303,8 @@ function Client:lock_users(id, show_pins, callback, revision)
       return callback(nil, err)
     end
     local users, failure = Management.users(records, show_pins)
-    if users and show_pins and revision then
+    -- With or without PINs: a delete re-reads the users without them and compares revisions.
+    if users and revision then
       for index, record in ipairs(records) do
         users[index].revision = revision(record)
       end

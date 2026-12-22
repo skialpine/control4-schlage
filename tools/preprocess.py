@@ -118,6 +118,7 @@ def process_file(
     conditions: set[str],
     passthrough_unknown: bool = False,
     driver_names: list[str] | None = None,
+    embedded: dict[str, list[str]] | None = None,
 ) -> None:
     """
     Process a file for conditional directives.
@@ -131,6 +132,9 @@ def process_file(
             distribution-level conditions survive for the next processing pass.
         driver_names: Every driver the build packages, which `#driver-filenames`
             expands to; None leaves the directive in place for a later pass.
+        embedded: Each host's package name and the package names of the drivers
+            it embeds, which `#embedded-drivers` expands to; None leaves the
+            directive in place.
     """
     # Stack to track nested conditions: (condition, parent_including, transparent)
     # transparent=True means this condition is unknown and should be passed through
@@ -179,6 +183,8 @@ def process_file(
 
     # One "<driver>.c4z", line per packaged driver (Lua comment style)
     driver_filenames_pattern = re.compile(r"^(\s*)--\s*#driver-filenames\s*$")
+    # One `["<host>.c4z"] = { "<driver>.c4z", ... },` line per host (Lua comment style)
+    embedded_drivers_pattern = re.compile(r"^(\s*)--\s*#embedded-drivers\s*$")
     # Retired #variant-filenames (Lua comment style)
     variant_filenames_pattern = re.compile(r"^\s*--\s*#variant-filenames\b")
 
@@ -323,6 +329,15 @@ def process_file(
             indent = driver_filenames_match.group(1)
             for name in driver_names:
                 output_lines.append(f'{indent}"{name}.c4z",\n')
+            continue
+
+        # #embedded-drivers: one line per host and the drivers it embeds
+        embedded_match = embedded_drivers_pattern.match(line)
+        if embedded_match and including and embedded is not None:
+            indent = embedded_match.group(1)
+            for host, names in sorted(embedded.items()):
+                files = ", ".join(f'"{name}.c4z"' for name in names)
+                output_lines.append(f'{indent}["{host}.c4z"] = {{ {files} }},\n')
             continue
 
         # If we're including this line, add it to the output
@@ -494,16 +509,60 @@ def expand_variants(drivers_dir: Path) -> None:
             shutil.rmtree(driver_dir)
 
 
-def packaged_driver_names(drivers_dir: Path, conditions: set[str]) -> list[str]:
+def embedded_pairs(answers: Path) -> list[tuple[str, list[str]]]:
     """
-    The `.c4z` names a build packages: each driver's `driver.c4zproj`, its
-    directives resolved for this build, names its package in `<Driver name>`.
+    The `embedded_drivers` answer in `.copier-answers.yml`: each host's driver
+    folder and the folders of the drivers it embeds, a host named twice once;
+    none without an answers file or an answer. A long answer is folded onto
+    indented lines, which are part of it.
+    """
+    if not answers.is_file():
+        return []
+    value, found = [], False
+    for line in answers.read_text().splitlines():
+        if found and line[:1] in (" ", "\t") and line.strip():
+            value.append(line.strip())
+        elif found:
+            break
+        elif line.startswith("embedded_drivers:"):
+            found = True
+            value.append(line[len("embedded_drivers:") :].strip())
+    pairs: dict[str, list[str]] = {}
+    for pair in " ".join(value).strip("'\"").split():
+        host, _, names = pair.partition(":")
+        pairs.setdefault(host, []).extend(n for n in names.split(",") if n)
+    return list(pairs.items())
+
+
+def embedded_drivers(
+    packages: dict[str, str], pairs: list[tuple[str, list[str]]]
+) -> dict[str, list[str]]:
+    """
+    Each host's package name and the package names of the drivers it embeds.
+
+    Args:
+        packages: Each driver folder's package name, as `package_names` reads them
+        pairs: Each host folder and the folders it embeds, as `embedded_pairs`
+            reads them; a folder this build has no driver for is left out
+    """
+    embedded = {}
+    for host, names in pairs:
+        found = [packages[name] for name in names if name in packages]
+        if host in packages and found:
+            embedded[packages[host]] = found
+    return embedded
+
+
+def package_names(drivers_dir: Path, conditions: set[str]) -> dict[str, str]:
+    """
+    Each driver folder's package name: its `driver.c4zproj`, its directives
+    resolved for this build, names its package in `<Driver name>`.
 
     Args:
         drivers_dir: The build's drivers directory, after variant expansion
         conditions: Set of enabled conditions
     """
-    names = []
+    names = {}
     for driver_dir in sorted(drivers_dir.iterdir()):
         project = driver_dir / "driver.c4zproj"
         if not project.is_file():
@@ -512,14 +571,26 @@ def packaged_driver_names(drivers_dir: Path, conditions: set[str]) -> list[str]:
         match = re.search(r'<Driver\b[^>]*\bname="([^"]+)"', project.read_text())
         if not match:
             raise ValueError(f"{project} names no <Driver name>")
-        names.append(match.group(1))
-    return sorted(names)
+        names[driver_dir.name] = match.group(1)
+    return names
+
+
+def packaged_driver_names(drivers_dir: Path, conditions: set[str]) -> list[str]:
+    """
+    The `.c4z` names a build packages, as `package_names` reads them.
+
+    Args:
+        drivers_dir: The build's drivers directory, after variant expansion
+        conditions: Set of enabled conditions
+    """
+    return sorted(package_names(drivers_dir, conditions).values())
 
 
 def process_directory(
     build_dir: Path,
     conditions: set[str],
     driver_names: list[str] | None = None,
+    embedded: dict[str, list[str]] | None = None,
 ):
     """
     Copy a directory and process all files for conditional directives.
@@ -528,6 +599,7 @@ def process_directory(
         build_dir: Build directory
         conditions: Set of enabled conditions
         driver_names: Every driver the build packages, for `#driver-filenames`
+        embedded: Each host and the drivers it embeds, for `#embedded-drivers`
     """
     # Copy and process all files and subdirectories
     for item in os.listdir(build_dir):
@@ -535,10 +607,15 @@ def process_directory(
 
         if build_item_path.is_dir():
             # Recursively copy and process subdirectories
-            process_directory(build_item_path, conditions, driver_names)
+            process_directory(build_item_path, conditions, driver_names, embedded)
         else:
             # Process the file for conditional directives
-            process_file(build_item_path, conditions, driver_names=driver_names)
+            process_file(
+                build_item_path,
+                conditions,
+                driver_names=driver_names,
+                embedded=embedded,
+            )
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -603,11 +680,31 @@ def build_secret(name: str, local: dict[str, str]) -> str:
     return os.environ.get(name) or local.get(name) or keychain_secret(name)
 
 
-def resolve_build_secrets(repo_root: Path) -> dict[str, str]:
+def used_build_secrets(build_dir: Path, names: list[str]) -> set[str]:
+    """The names whose __NAME__ or %%NAME%% placeholder is in a built file."""
+    placeholders = {
+        name: (f"__{name}__".encode(), f"%%{name}%%".encode()) for name in names
+    }
+    used: set[str] = set()
+    for path in sorted(build_dir.rglob("*")):
+        if len(used) == len(placeholders):
+            break
+        if not path.is_file():
+            continue
+        content = path.read_bytes()
+        for name, marks in placeholders.items():
+            if name not in used and any(mark in content for mark in marks):
+                used.add(name)
+    return used
+
+
+def resolve_build_secrets(repo_root: Path, build_dir: Path) -> dict[str, str]:
     """
     Resolve each name `.env.default` declares from the environment, then `.env`,
-    then the macOS Keychain. A missing value resolves to "" with a warning, or exits
-    when REQUIRE_SECRETS is set. Only whether each name was set is printed.
+    then the macOS Keychain. A missing value resolves to "" with a warning. When
+    REQUIRE_SECRETS is set, a missing value exits if this build's files hold its
+    placeholder: a secret only another distribution's code reads is not required.
+    Only whether each name was set is printed.
     """
     declared = list(parse_env_file(repo_root / ".env.default"))
     if not declared:
@@ -627,15 +724,20 @@ def resolve_build_secrets(repo_root: Path) -> dict[str, str]:
         secrets[name] = value
 
     if missing and required:
-        raise SystemExit(
-            "Error: REQUIRE_SECRETS is set and these build secrets have no value: "
-            + ", ".join(missing)
-        )
+        used = used_build_secrets(build_dir, missing)
+        needed = [name for name in missing if name in used]
+        if needed:
+            raise SystemExit(
+                "Error: REQUIRE_SECRETS is set and these build secrets have no value: "
+                + ", ".join(needed)
+            )
     return secrets
 
 
-# A secret the Build workflow passes: `NAME: ${{ secrets.NAME }}`.
-WORKFLOW_SECRET = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# A secret the Build workflow passes: `NAME: ${{ ... && secrets.NAME || '' }}`.
+WORKFLOW_SECRET = re.compile(
+    r"\$\{\{[^}]*?\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)[^}]*\}\}"
+)
 
 
 def check_build_secrets(repo_root: Path) -> int:
@@ -652,7 +754,8 @@ def check_build_secrets(repo_root: Path) -> int:
         problems.append(
             f".env.default declares {', '.join(sorted(declared - passed))}, which"
             " build.yml does not pass: add it to extra_build_secrets and run"
-            " copier update (CONTRIBUTING.md, Build Secrets)"
+            " copier update, or delete its line if no build reads it"
+            " (CONTRIBUTING.md, Build Secrets)"
         )
     if passed - declared:
         problems.append(
@@ -746,6 +849,40 @@ def encrypt_drivers(drivers_dir: Path, why: str) -> None:
         print(f"Encrypting {xml_path.parent.name}: {why}")
 
 
+AGPL_NOTICE = b"Licensed under the GNU AGPL-3.0."
+RESERVED_NOTICE = b"All rights reserved."
+AGPL_COPYRIGHT = re.compile(rb"(Copyright\b[^\r\n]*?)" + re.escape(AGPL_NOTICE))
+
+
+def add_license(drivers_dir: Path, license_path: Path) -> None:
+    """Copy LICENSE into each driver and list it in its driver.c4zproj, at the .c4z root."""
+    for project in sorted(drivers_dir.glob("*/driver.c4zproj")):
+        shutil.copyfile(license_path, project.parent / "LICENSE")
+        listed, count = re.subn(
+            r"<Items>",
+            '<Items>\n    <Item type="file" name="LICENSE"/>',
+            project.read_text(encoding="utf-8"),
+            count=1,
+        )
+        if count == 0:
+            raise SystemExit(f"Error: {project} has no <Items> to list LICENSE in")
+        project.write_text(listed, encoding="utf-8")
+
+
+def reserve_rights(build_dir: Path) -> None:
+    """
+    End each copyright notice in the build "All rights reserved." in place of
+    the AGPL: the copyright holder licenses every edition but OSS separately.
+    """
+    for path in sorted(build_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        content = path.read_bytes()
+        replaced = AGPL_COPYRIGHT.sub(rb"\g<1>" + RESERVED_NOTICE, content)
+        if replaced != content:
+            path.write_bytes(replaced)
+
+
 def add_shared_doc_images(build_dir: Path, shared_dir: Path) -> None:
     """
     Copy each image in shared_dir into every driver doc's images/ that links it
@@ -828,16 +965,25 @@ def main():
     # Expand template variants before processing conditionals
     expand_variants(build_dir / "drivers")
 
-    driver_names = packaged_driver_names(build_dir / "drivers", conditions)
+    packages = package_names(build_dir / "drivers", conditions)
+    driver_names = sorted(packages.values())
+    embedded = embedded_drivers(
+        packages, embedded_pairs(repo_root / ".copier-answers.yml")
+    )
 
     # Copy and process src directory
-    process_directory(build_dir, conditions, driver_names)
+    process_directory(build_dir, conditions, driver_names, embedded)
 
     add_shared_doc_images(
         build_dir, repo_root / "resources" / "documentation" / "images"
     )
 
-    finish_build(build_dir, conditions, resolve_build_secrets(repo_root))
+    if "OSS" in conditions:
+        add_license(build_dir / "drivers", repo_root / "LICENSE")
+    else:
+        reserve_rights(build_dir)
+
+    finish_build(build_dir, conditions, resolve_build_secrets(repo_root, build_dir))
 
     print(f"Build completed successfully. Output in {build_dir}")
 

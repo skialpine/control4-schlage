@@ -60,12 +60,8 @@
       <property><name>Selection Status</name><type>STRING</type><default>Select a lock</default><readonly>true</readonly></property>
       <property><name>Lock Name</name><type>STRING</type><default/><readonly>true</readonly></property>
       <property><name>Lock Model</name><type>STRING</type><default/><readonly>true</readonly></property>
-      <property><name>Bolt State</name><type>STRING</type><default>unknown</default><readonly>true</readonly></property>
-      <property><name>User Codes Status</name><type>STRING</type><default>Not retrieved</default><readonly>true</readonly></property>
-      <property><name>Battery</name><type>STRING</type><default>Not provided</default><readonly>true</readonly></property>
-      <property><name>Low Battery</name><type>STRING</type><default>Not provided</default><readonly>true</readonly></property>
-      <property><name>Last Update</name><type>STRING</type><default>Not observed</default><readonly>true</readonly><tooltip>Controller local time of the last accepted device observation, including its time zone.</tooltip></property>
-      <property><name>Command Outcome</name><type>STRING</type><default>none</default><readonly>true</readonly></property>
+      <!-- #embed ../../src/lib/lock/xml/properties.xml -->
+      <!-- #embed ../../src/lib/lock/xml/manage.xml -->
       <property><name>Updates</name><type>LABEL</type><default>Updates</default></property>
       <property><name>Automatic Updates</name><type>LIST</type><default>On</default><items><item>Off</item><item>On</item></items><tooltip>Shared across all Schlage account and lock drivers.</tooltip></property>
       <property><name>Update Channel</name><type>LIST</type><default>Stable</default><items><item>Stable</item><item>Prerelease</item></items><tooltip>Select Prerelease for published development builds.</tooltip></property>
@@ -73,24 +69,12 @@
     <actions><action><name>Refresh State</name><command>Refresh_State</command></action><action><name>Refresh Available Locks</name><command>Refresh_Available_Locks</command></action><action><name>Diagnostics Snapshot</name><command>Diagnostics_Snapshot</command></action></actions>
   </config>
   <capabilities>
-    <is_management_only>False</is_management_only>
-    <has_admin_code>False</has_admin_code><has_schedule_lockout>False</has_schedule_lockout>
-    <has_auto_lock_time>False</has_auto_lock_time><has_log_item_count>False</has_log_item_count>
-    <has_lock_modes>False</has_lock_modes><has_log_failed_attempts>False</has_log_failed_attempts>
-    <has_wrong_code_attempts>False</has_wrong_code_attempts><has_shutout_timer>False</has_shutout_timer>
-    <has_language>False</has_language><has_volume>False</has_volume><has_one_touch_locking>False</has_one_touch_locking>
-    <has_daily_schedule>False</has_daily_schedule><has_date_range_schedule>False</has_date_range_schedule>
-    <has_settings>False</has_settings><has_custom_settings>False</has_custom_settings><has_internal_history>True</has_internal_history>
-    <!-- The driver enables the read-only Users list after a successful cloud read. -->
-    <max_users>0</max_users>
-    <can_add_remove_user>False</can_add_remove_user>
-    <can_edit_user>False</can_edit_user>
-    <can_edit_user_pin>False</can_edit_user_pin>
+    <!-- #embed ../../src/lib/lock/xml/capabilities.xml -->
   </capabilities>
   <proxies qty="1"><proxy proxybindingid="5001" primary="True" name="Schlage Lock">lock</proxy></proxies>
   <lock_settings><lock_mode>normal</lock_mode><language>English</language><one_touch_locking>false</one_touch_locking></lock_settings>
   <connections>
-    <connection><id>5001</id><facing>6</facing><connectionname>Lock</connectionname><type>2</type><consumer>False</consumer><classes><class><classname>LOCK</classname></class></classes><hidden>True</hidden></connection>
+    <!-- #embed ../../src/lib/lock/xml/connection.xml -->
     <connection><id>5002</id><facing>6</facing><connectionname>Schlage Account Lock</connectionname><type>2</type><consumer>True</consumer><classes><class><classname>SCHLAGE_WIFI_LOCK</classname></class></classes></connection>
   </connections>
 </devicedata>

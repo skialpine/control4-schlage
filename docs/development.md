@@ -3,8 +3,7 @@
 The project was originally scaffolded from Finite Labs template v0.9.74, commit
 `4aabee67ddc8ac71602e6d6367b41794e831f022`, using Copier 9.11.3 with
 `vendor_modules="bitn crypto"`, OSS documentation, and cloud diagnostics off.
-The current pin is **v0.9.129**, commit
-`462f91e89f86f3428974a97622469f9720081578`, updated with Copier 9.19.1.
+The current pin is `_commit` in `.copier-answers.yml`.
 The published GitHub repository is `skialpine/control4-schlage`.
 
 The shared logger enables raw Control4 dumps at Ultra with Print, and shared
@@ -23,9 +22,11 @@ IDs before the restore runs. The template restores persisted events and clears
 unused dynamic event IDs on that driver instance.
 
 Copier's `embedded_drivers` answer packages the lock inside the account.
-The shared GitHub updater fetches the account archive, and the account calls
-the shared installer in LateInit to install the carried lock archive. The
-standalone lock archive is also built for Composer imports.
+The shared GitHub updater fetches the account archive. In LateInit the account
+calls the template's `embedded:install()`, which updates the project's existing
+Schlage Lock items to the lock archive it carries; Set Up Locks installs that
+archive before it adds the first lock. The standalone lock archive is also
+built for Composer imports.
 
 `Makefile.local` selects the OSS distribution. The shared build skips the
 DriverCentral listing for OSS-only projects. CI uploads OSS artifacts and passes
@@ -234,8 +235,7 @@ coalesces only unsent intents. Explicit account/child lifecycle events cancel
 pending work. Native `C4:GetTickCount()` supplies monotonic uptime for queue age,
 confirmation deadlines, polling freshness, and cooldowns. UTC wall time is used
 for token expiry and HTTP-date conversion. Properties display controller local
-time with its time-zone abbreviation; the LAST_SUCCESSFUL_UPDATE programming
-variable retains its UTC format.
+time with its time-zone abbreviation.
 
 `client.lua` advances each device's response revision at write dispatch, even
 when that write later times out or is rejected. Reads also carry issue sequence
