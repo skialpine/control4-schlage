@@ -277,11 +277,15 @@ local function drop_old_programming()
       C4:DeleteVariable(name)
     end
   end
-  for key in pairs(Events:getEvents().schlage_lock or {}) do
-    Events:deleteEvent("schlage_lock", key)
-  end
   for key in pairs(Conditionals:getConditionals().schlage_lock or {}) do
     Conditionals:deleteConditional("schlage_lock", key)
+  end
+end
+
+--- Runs once the lock has its own events: programming binds to an event's ID, so none of them may take an old one's.
+local function drop_old_events()
+  for key in pairs(Events:getEvents().schlage_lock or {}) do
+    Events:deleteEvent("schlage_lock", key)
   end
 end
 
@@ -395,6 +399,7 @@ function OnDriverLateInit()
   drop_old_programming()
   -- Asks the account for the lock's state, through Adapter:refresh.
   lock:start()
+  drop_old_events()
 end
 
 function OnBindingChanged(binding)

@@ -48,7 +48,9 @@ end
 --- Make each variable that does not exist yet, so programming can test it from the start.
 function Surface.start()
   for _, v in ipairs(Surface.VARIABLES) do
-    if values:getValue(v.name) == nil then
+    -- A deleted record keeps the ID of a variable an older driver made, which a restart would drop.
+    local record = values:getValue(v.name)
+    if record == nil or record.deleted then
       Surface.variable(v.name, v.initial)
     end
   end
