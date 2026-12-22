@@ -348,6 +348,72 @@ ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
 })
 T.eq("a stale Users reply cannot replace the updated PIN", count("USERS"), before_list)
 
+T.section("Native delete goes through when the user is as Users listed them")
+-- The replies come from the account's own client, so what a read with and without PINs carries is the real thing.
+local records
+local strict = JSON:new({ strictTypes = true })
+local users_client = require("schlage.client").new({
+  generation = 1,
+  ensure = function(_, callback)
+    callback({ access_token = "synthetic-token" })
+  end,
+}, {
+  management = function(_, _, _, _, callback)
+    callback(strict:decode(records))
+  end,
+})
+local revisions = { account = { generation = 1 }, revision_key = string.rep("k", 32) }
+local function answer_users()
+  local read = last("MANAGEMENT_READ").params
+  users_client:lock_users("synthetic-lock", read.KIND == "users", function(rows)
+    ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+      SOURCE = "42",
+      NONCE = read.NONCE,
+      KIND = read.KIND,
+      REQUEST = read.REQUEST,
+      JSON = JSON:encode({ rows = rows }),
+    })
+  end, function(record)
+    return require("schlage.keypad").revision(revisions, "synthetic-lock", record)
+  end)
+  return read.KIND
+end
+local function delete_listed()
+  records = '[{"accesscodeId":"synthetic-code","friendlyName":"Guest","accessCode":"067842"}]'
+  ReceivedFromProxy(5001, "REQUEST_USERS")
+  answer_users()
+  ReceivedFromProxy(5001, "DELETE_USER", { USER_ID = last("USERS").params:match("<user_id>(%d+)</user_id>") })
+end
+delete_listed()
+local before_delete = count("SCHLAGE_KEYPAD_CHANGE")
+T.eq("the delete reads the users first, without PINs", answer_users(), "users_probe")
+T.eq("the delete reaches the account", count("SCHLAGE_KEYPAD_CHANGE"), before_delete + 1)
+local delete_request = last("SCHLAGE_KEYPAD_CHANGE").params
+local delete_change = JSON:decode(delete_request.JSON)
+T.eq("it names the listed code", { delete_change.action, delete_change.id }, { "delete", "synthetic-code" })
+T.eq("it carries the revision the account checks", #(delete_change.revision or ""), 64)
+ExecuteCommand("SCHLAGE_MANAGEMENT_RESULT", {
+  SOURCE = "42",
+  NONCE = delete_request.NONCE,
+  KIND = delete_request.KIND,
+  REQUEST = delete_request.REQUEST,
+  JSON = JSON:encode({ rows = {} }),
+})
+delete_listed()
+before_delete = count("SCHLAGE_KEYPAD_CHANGE")
+records = '[{"accesscodeId":"synthetic-code","friendlyName":"Guest","accessCode":"111222"}]'
+answer_users()
+T.eq("a user changed elsewhere since is not deleted", count("SCHLAGE_KEYPAD_CHANGE"), before_delete)
+
+-- A second delete before the first one's read is answered, with nothing else asking for the users.
+delete_listed()
+before_delete = count("SCHLAGE_KEYPAD_CHANGE")
+local held_read = last("MANAGEMENT_READ").params.REQUEST
+ReceivedFromProxy(5001, "DELETE_USER", { USER_ID = last("USERS").params:match("<user_id>(%d+)</user_id>") })
+T.neq("a delete during another read without PINs reads again", last("MANAGEMENT_READ").params.REQUEST, held_read)
+answer_users()
+T.eq("the delete is sent at once, not held for a later read", count("SCHLAGE_KEYPAD_CHANGE"), before_delete + 1)
+
 T.section("Telemetry, disconnect, unknown and jam do not fabricate success")
 handoff("locked", true, 0, true)
 T.eq("zero battery remains known", var("BATTERY_PERCENT"), 0)

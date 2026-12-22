@@ -67,7 +67,8 @@ function Companion:read_management(kind, callback, change)
     if kind == "keypad" then
       return callback(nil, "keypad_busy")
     end
-    if kind == "users_probe" then
+    -- A read with PINs answers for one without. One without gives way to a newer one, whose caller waits for it.
+    if kind == "users_probe" and previous.kind == "users" then
       return
     end
     previous.timer.cancel()
