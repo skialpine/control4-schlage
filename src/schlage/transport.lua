@@ -65,12 +65,14 @@ end
 
 function Transport:request(method, url, body, headers, callback, management)
   Transport.quiet()
+  -- Director keeps the transfer's callbacks while the transfer can be reached, and they lead to the caller's handle
+  -- below. So the transfer is let go once the request is over: otherwise none of it is ever freed.
   local finished, transfer = false, nil
   local function done(data, err)
     if finished then
       return
     end
-    finished = true
+    finished, transfer = true, nil
     local ok = pcall(callback, data, err)
     if not ok then
       log:error("Schlage response handling failed")
@@ -135,6 +137,9 @@ function Transport:request(method, url, body, headers, callback, management)
         response(network_error, code, response_headers, data)
       end, nil, settings)
     end
+    if finished then
+      transfer = nil
+    end
   end)
   if not ok then
     done(nil, { category = "transport_error" })
@@ -145,6 +150,7 @@ function Transport:request(method, url, body, headers, callback, management)
       if transfer and type(transfer.Cancel) == "function" then
         pcall(transfer.Cancel, transfer)
       end
+      transfer = nil
     end,
   }
 end
