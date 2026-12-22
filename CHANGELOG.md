@@ -1,9 +1,44 @@
 # Changelog
 
-## Unreleased
+## v2026122201-beta.1 - 2026-12-22
+
+### Changed
+
+- Schlage Lock uses the driver template's shared lock library. Lock control,
+  saved credentials, the selected lock and Navigator connections carry over.
+- Composer programming that used the old Schlage Lock events, conditions or
+  deleted variables must be rebuilt. The
+  [release notes](docs/releases/2026122201.md) list each replacement.
+- A Control4 lock or unlock counts as confirmed only when the lock reports the
+  position it asked for; otherwise **Command Outcome** shows why it failed, or
+  **expired** after 70 seconds.
+- Toggle acts on the state Navigator shows, so a second tap within a few seconds
+  repeats the first rather than reversing it.
+- **Set Up Locks** shows a lock it adds in the chosen room's Navigators and no
+  longer hides it in every other room.
+- Schlage Account no longer copies the Schlage Lock driver onto the controller
+  at start when the project has no lock; **Set Up Locks** installs it before
+  adding the first one.
+- While a lock is offline, `LOCK_STATE` is `unknown` and `JAMMED` is false, and
+  reconnecting fires no **Locked**, **Unlocked** or **Fault**.
+- Lock and Unlock are refused while the lock's state is unknown, and Toggle on a
+  jammed lock sends a lock command.
+- History shows the last 7 days, up to Schlage's latest 50 entries.
+
+### Removed
+
+- The variables `BOLT_STATE`, `BATTERY_KNOWN`, `LOW_BATTERY_STATE`,
+  `LAST_SUCCESSFUL_UPDATE` and `REQUESTED_ACTION`.
 
 ### Fixed
 
+- Choosing a different lock in **Lock** shows none of the last lock's state,
+  battery, users or History on the new one.
+- A driver update no longer adds a History entry or fires **Offline**.
+- A Schlage Lock update that fails is tried again at each update check, and
+  **Update Status** says so. Before, the account showed **Up to date**.
+- A lock added late by **Set Up Locks** can be set up again after its driver is
+  deleted.
 - Schlage Account frees the memory of each Schlage cloud request once it is
   done. Before, it kept about 10 KB for every poll until the driver restarted,
   about 54 MB a day at a 15-second polling interval.
