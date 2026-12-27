@@ -1,11 +1,14 @@
-[![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=Jeff.Heller&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/jeff.heller)
-
 # Schlage Account
 
 The SkiAlpine Labs Schlage drivers bring lock and unlock, bolt status, and
 battery alerts from Schlage Home into Control4. The account driver connects to
 Schlage Home over the internet. The driver supports Schlage Encode and Encode
 Plus Wi-Fi deadbolts and requires Control4 OS 3.4.1 or later.
+
+These drivers are free and open source. If they save you time, a coffee is much
+appreciated and helps support the work. Thank you!
+
+[![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=Jeff.Heller&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/jeff.heller)
 
 ## Install and sign in
 
