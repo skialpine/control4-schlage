@@ -6,6 +6,11 @@ The project was originally scaffolded from Finite Labs template v0.9.74, commit
 The current pin is `_commit` in `.copier-answers.yml`.
 The published GitHub repository is `skialpine/control4-schlage`.
 
+Template v0.10.34 omits the lock library. Its Lua and XML files, conformance
+kit and contributor instructions come from [template PR #345](https://github.com/finitelabs/control4-driver-template/pull/345)
+at `59374f3d3b98dd4fe5f1184b9d7e620502bf1180`. Preserve these files during
+Copier updates until the tagged template includes them.
+
 The shared logger enables raw Control4 dumps at Ultra with Print, and shared
 HTTP logging normally bypasses redaction at Ultra. Both Schlage entrypoints load
 `schlage.log_policy` before other modules to keep `lib.redact.forLog` bound to

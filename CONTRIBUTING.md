@@ -71,6 +71,8 @@ with `copier update`.
 - `utils.lua`: general utilities (XML, device queries, table helpers, type
   coercion)
 - `values.lua`: value parsing, coercion, and formatting
+- `variable-listeners.lua`: listens to other devices' variables, and listens
+  again when their driver updates
 - `ui/`: the kit for a custom Composer tab (see
   [Custom Composer Tabs](#custom-composer-tabs))
 - `lock.lua` and `lock/`: the lock library, which a lock driver is an adapter
@@ -118,8 +120,8 @@ with `copier update`.
 - `requirements.txt`, the build-time Python dependency list
 - `test/testlib.lua`, `test/c4_fixtures.lua`, `test/c4_shim.lua`,
   `test/run_test.sh`, `test/driver_restores_probe.lua`,
-  `test/values_harness.lua`, and the `test/test_*.lua` suites covering shared
-  code
+  `test/values_harness.lua`, `test/variable_fake.lua`, and the `test/test_*.lua`
+  suites covering shared code
 - `test/lock_proxy_fake.lua`, `test/lock_rig.lua`, `test/lock_drivers.lua`,
   `test/lock_conformance.lua` and `test/test_lock_conformance.lua`, the lock
   conformance kit
@@ -551,19 +553,22 @@ library and what it gets back. A lock driver gives it three things:
 - `lock:report(report)` for every state the lock reports, `lock:used(user, op)`
   for each code used at the door, `lock:usersChanged()` when the backend's users
   change outside Control4 (Users is read again), `lock:lost()` when the
-  connection goes, and `lock:rebound()` before the first report of a different
-  lock, so nothing of the last one (status, battery, users, History) shows on
-  the new one.
+  connection goes, and `lock:rebound()` as soon as the adapter speaks for a
+  different lock, before its first report, so nothing of the last one (status,
+  battery, users, History) shows on or changes the new one.
 
 With the adapter's `users` hooks (`read` and `change`) the library runs Manage
 Lock's Users: it reads the users each time the screen opens, numbers them for
 Navigator, holds names and PINs to `profile.users`, sends the backend `desired`
 and `diff` for each change, and tells Navigator a change was made only once the
-backend returns the record or a fresh read shows it. A refused change says why
-in Last Command Result and in History for a day. With the `history` hook it
-reads the last week for History, naming each change by the code used for it.
-PINs reach only Users and the change they belong to: never a log line, a
-property or a saved value. Settings answer at once, empty.
+backend returns the record or a fresh read shows it. An edit or delete of a user
+who changed since Users was opened is refused: by the user's `revision` when the
+backend gives one, else by their name and active state. An edit that sends the
+PIN Users last showed asks for no PIN change, so a PIN changed elsewhere stays.
+A refused change says why in Last Command Result and in History for a day. With
+the `history` hook it reads the last week for History, naming each change by the
+code used for it. PINs reach only Users and the change they belong to: never a
+log line, a property or a saved value. Settings answer at once, empty.
 
 `driver.xml` embeds the library's fragments rather than copying them, so a
 change to one reaches every lock at its next `copier update`:
@@ -599,8 +604,10 @@ manual too, by the backend's name, while `profile.unexplainedManual` is true,
 its default; a driver that can't tell its own commands from other changes sets
 it false, and such a change then goes as not manual. A change nothing names
 reaches the proxy up to a second late (`Sources.HOLD_MS`), so a code use
-reported just after it can still name it. A command the lock never carries out
-fails, or expires after `windowMs`, and fires Command failed.
+reported just after it can still name it. After an unreadable status, one
+nothing names is no change: it only sets the status, after the same second,
+unless a code use reported in it shows there was one. A command the lock never
+carries out fails, or expires after `windowMs`, and fires Command failed.
 
 `test/test_lock_conformance.lua` proves each lock driver over the repo's own
 `test/lock_rigs.lua`, written to the rig interface in `test/lock_rig.lua`. It
@@ -650,11 +657,22 @@ DRIVER_GITHUB_REPO = "skialpine/control4-schlage"
 <!-- #endif -->
 ```
 
-It also resolves `<!-- #embed-changelog -->`, which splices `CHANGELOG.md` into
-the generated documentation, and `<!-- #embed <path> -->`, which splices the
-file at `<path>`, relative to the file holding the directive. Both run as a
-pre-pass, so directives inside the spliced text are still honored. A missing
-`<path>`, or an `#embed` inside an embedded file, fails the build.
+In a Markdown table, a directive takes a row of its own, with the other cells
+empty, since any other line ends the table:
+
+```markdown
+| Property            | Description                    |
+| ------------------- | ------------------------------ |
+| <!-- #ifdef OSS --> |                                |
+| Update Channel      | Which releases an update takes |
+| <!-- #endif -->     |                                |
+```
+
+The script also resolves `<!-- #embed-changelog -->`, which splices
+`CHANGELOG.md` into the generated documentation, and `<!-- #embed <path> -->`,
+which splices the file at `<path>`, relative to the file holding the directive.
+Both run as a pre-pass, so directives inside the spliced text are still honored.
+A missing `<path>`, or an `#embed` inside an embedded file, fails the build.
 
 ### Variant Expansion
 
