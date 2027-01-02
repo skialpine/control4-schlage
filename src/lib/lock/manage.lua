@@ -3,7 +3,8 @@
 --- Users are read from the backend each time the screen opens, and each change is confirmed before Control4 is
 --- told it was made: by the record the backend returns, or by a fresh read showing the name, PIN and active state
 --- asked for. A change is never resent. A user's PIN is read only for Users and for a change that compares or
---- confirms one, used for that reply and dropped: never kept, persisted, logged or shown.
+--- confirms one, used for that reply and dropped: never kept, persisted, logged or shown. Only a salted hash of
+--- the PIN Users last showed is kept, in memory, to tell an edit that leaves it from one that sets it.
 ---
 --- Each user has a numeric ID for the session: a backend's numeric key is the ID itself; any other key gets one
 --- that holds while the backend's revision of the record does. A change is checked against the users as Users last
@@ -196,6 +197,7 @@ function Manage.new(lock)
     -- The users as the last read found them, without PINs, and as Users last listed them, by ID.
     users = {},
     listed = {},
+    salt = C4:UUID("Random"),
     -- The IDs of keys that are not numbers: key -> { id, revision }.
     ids = {},
     nextId = 0,
@@ -520,7 +522,7 @@ function Manage:_answered(read, found, reason)
     end
     self.available = found.available == true
     self.writable = found.writable == true
-    self.note = type(found.note) == "string" and found.note:gsub("%c", " "):sub(1, 200) or nil
+    self.note = type(found.note) == "string" and Sources.cut(found.note:gsub("%c", " "), 200) or nil
     self.users = self.available and users or {}
     self.known, self.unread, self.unreadReason = true, false, nil
     self:_capabilities()
@@ -557,11 +559,20 @@ function Manage:_sendUsers(secrets)
     local list, listed = {}, {}
     for _, user in ipairs(ok and self.users or {}) do
       list[#list + 1] = userXml(user.id, user, pins and pins[user.id])
+      user.shown = self:_mark(pins and pins[user.id])
       listed[user.id] = user
     end
     self.listed = listed
     self:_secret("USERS", node("lock_users", table.concat(list)))
   end, secrets)
+end
+
+--- What is kept of a PIN Users showed: enough to tell it from another.
+--- @private
+--- @param pin string|nil
+--- @return string|nil
+function Manage:_mark(pin)
+  return pin and C4:Hash("SHA256", self.salt .. pin) or nil
 end
 
 --- A change was refused, or not confirmed: Last Command Result and History say why, and Users and History are
@@ -690,16 +701,24 @@ end
 --- @private
 --- @param action "add"|"edit"|"delete"
 --- @param id integer The user's ID as Navigator knows it.
---- @param user table|nil
+--- @param user table The user as they are now, or were before a delete.
 --- @param pin string|nil
 function Manage:_made(action, id, user, pin)
-  local name = user and user.name or (self.listed[id] and self.listed[id].name) or ""
-  self:_result(string.format("%s user %d (%s)", DONE[action], id, name))
-  log:info("Lock: %s user %d (%s)", DONE[action]:lower(), id, name)
+  self:_result(string.format("%s user %d (%s)", DONE[action], id, user.name))
+  log:info("Lock: %s user %d (%s)", DONE[action]:lower(), id, user.name)
   if action == "delete" then
     self.listed[id] = nil
     self:_secret(REPLY[action], { USER_ID = tostring(id) })
   else
+    -- What the app shows now: its next change may come before the read below answers.
+    self.listed[id] = {
+      id = id,
+      key = user.key,
+      revision = user.revision,
+      name = user.name,
+      active = user.active,
+      shown = self:_mark(pin),
+    }
     self:_secret(REPLY[action], fields(id, user, pin))
   end
   self:_sendUsers({ pin })
@@ -751,6 +770,18 @@ function Manage:_add(params)
   )
 end
 
+--- Whether the backend's user is no longer the one Users listed: by its revision or, from a backend that gives
+--- none, by the name and active state Users showed.
+--- @param current table
+--- @param listed table
+--- @return boolean
+local function changedElsewhere(current, listed)
+  if current.revision == nil and listed.revision == nil then
+    return current.name ~= listed.name or current.active ~= listed.active
+  end
+  return current.revision ~= listed.revision
+end
+
 --- @private
 --- @param params table
 function Manage:_edit(params)
@@ -768,9 +799,13 @@ function Manage:_edit(params)
   if not name then
     return self:_refuse(self:nameRule(), what)
   end
+  -- The app sends a PIN with every edit: the one Users showed asks for no change, even if the user has another now,
+  -- and needs no check.
+  local sent = params.PASSCODE
+  local left = listed.shown ~= nil and type(sent) == "string" and self:_mark(sent) == listed.shown
   local pin
-  if params.PASSCODE ~= nil and params.PASSCODE ~= "" then
-    pin = self:pin(params.PASSCODE)
+  if sent ~= nil and sent ~= "" and not left then
+    pin = self:pin(sent)
     if not pin then
       return self:_refuse(self:pinRule(), what)
     end
@@ -778,14 +813,14 @@ function Manage:_edit(params)
   -- Against the users as the backend has them now, with the PIN each holds: read fresh, never kept.
   self:_read(true, function(ok, pins)
     if not ok then
-      return self:_refuse(UNREAD, what, false, { pin })
+      return self:_refuse(UNREAD, what, false, { sent })
     end
     local current = self:_byKey(listed.key)
     if not current then
-      return self:_refuse(GONE, what, false, { pin })
+      return self:_refuse(GONE, what, false, { sent })
     end
-    if current.revision ~= listed.revision then
-      return self:_refuse(STALE, what, false, { pin })
+    if changedElsewhere(current, listed) then
+      return self:_refuse(STALE, what, false, { sent })
     end
     local held = pins[current.id]
     local active = activeOf(params, current.active)
@@ -793,7 +828,6 @@ function Manage:_edit(params)
     if name ~= current.name then
       diff.name = name
     end
-    -- The app sends a PIN with every edit: the one Users showed is the user's already.
     if pin and pin ~= held then
       diff.pin = pin
     end
@@ -816,7 +850,7 @@ function Manage:_edit(params)
         self:_made("edit", id, user, confirmedPin or held)
       end
     )
-  end, { pin })
+  end, { sent })
 end
 
 --- @private
@@ -840,11 +874,11 @@ function Manage:_delete(params)
     if not current then
       return self:_refuse(GONE, what)
     end
-    if current.revision ~= listed.revision then
+    if changedElsewhere(current, listed) then
       return self:_refuse(STALE, what)
     end
     self:_change({ action = "delete", key = current.key, revision = current.revision }, what, function()
-      self:_made("delete", id, nil, nil)
+      self:_made("delete", id, listed, nil)
     end)
   end)
 end

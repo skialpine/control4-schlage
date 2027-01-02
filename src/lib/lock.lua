@@ -53,6 +53,18 @@ local function validCode(code)
   return nil
 end
 
+--- Why the lock wanted another code than the Lock Code it was sent, if any was.
+--- @param code any
+--- @return string
+local function codeReason(code)
+  if validCode(code) then
+    return "the lock refused the code: check Lock Code in Properties"
+  elseif type(code) == "string" and code ~= "" then
+    return "Lock Code in Properties was not sent: it must be 1 to 64 characters, without control characters"
+  end
+  return "the lock needs a code: enter Lock Code in Properties"
+end
+
 --- @param v any
 --- @return boolean
 local function positiveInteger(v)
@@ -124,8 +136,9 @@ end
 --- @field waiting LockReport[]
 --- @field ledger LockLedger
 --- @field sources LockSourceTracker
---- @field held { status: LockStatus, before: LockStatus, params: table }|nil A change the proxy is not yet told of,
----   held for its source; `before` is the status the proxy and the app still show.
+--- @field held { status: LockStatus, before: LockStatus, params: table, set: boolean|nil }|nil A change the proxy is
+---   not yet told of, held for its source; `before` is the status a toggle acts on until then. With `set` it follows an
+---   unreadable status, so it only sets the status unless a code use makes it a change.
 --- @field holdTimer string
 --- @field battery LockBattery
 --- @field proxy LockProxy
@@ -283,9 +296,7 @@ function Lock:answered(id, answer, reason)
     return
   end
   if answer == "invalid_code" and reason == nil then
-    reason = validCode(Properties and Properties["Lock Code"])
-        and "the lock refused the code: check Lock Code in Properties"
-      or "the lock needs a code: enter Lock Code in Properties"
+    reason = codeReason(Properties and Properties["Lock Code"])
   end
   self.ledger:answered(id, answer, reason or (answer == "refused" and "the lock refused it" or nil))
 end
@@ -302,6 +313,7 @@ function Lock:used(user, operation)
     -- The change held for its source was this use's.
     self.held.params.SOURCE = user
     self.held.params.LAST_ACTION_DESCRIPTION = madeBy(self.held.status, user)
+    self.held.set = nil
     self:_release()
   end
   Surface.code(user, CODE_ACTION[operation] or "Used")
@@ -310,7 +322,8 @@ end
 
 --- The adapter now speaks for another lock. Nothing kept of the last one stays: its status, battery reading and
 --- low-battery alert of the day, code uses, users and History. The proxy keeps showing the last battery band until
---- the new lock reports a battery, as it has no band for none. Call it before the new lock's first report.
+--- the new lock reports a battery, as it has no band for none. Call it as soon as the adapter's hooks reach the new
+--- lock, before its first report.
 function Lock:rebound()
   if self.stopped then
     return
@@ -499,19 +512,19 @@ function Lock:_status(status, by, first)
       if who then
         params.LAST_ACTION_DESCRIPTION = madeBy(status, who)
       elseif before == "unknown" and not wasMoving then
-        -- The lock said nothing usable before this, a movement included, so it may have been here all along: the status is set, as the
-        -- first one is, and no manual change is told.
-        self.proxy:status(true, { LOCK_STATUS = params.LOCK_STATUS, LAST_ACTION_DESCRIPTION = label })
+        -- The lock said nothing usable before this, a movement included, so it may have been here all along: the
+        -- status is set, as the first one is, and no manual change is told unless a code use reported just after
+        -- shows there was one. The proxy waits for that too: told both, it would add two History entries, and
+        -- fire nothing for the change to a status it already shows. A toggle meanwhile acts on the new status,
+        -- as the old one says nothing.
+        self:_hold({ status = status, before = status, params = params, set = true })
         self.proxy:relayState(status, false)
         Surface.status(status, label, true)
         return
       else
         -- Nothing names it yet: a code use the backend reports just after may. The proxy is told once the use
         -- comes or the hold ends, so History has one entry with the right name; the rest shows the change now.
-        self.held = { status = status, before = before, params = params }
-        SetTimer(self.holdTimer, Sources.HOLD_MS, function()
-          self:_release()
-        end)
+        self:_hold({ status = status, before = before, params = params })
         self.proxy:relayState(status, true)
         Surface.status(status, label, true)
         return
@@ -523,6 +536,15 @@ function Lock:_status(status, by, first)
   Surface.status(status, label, true)
 end
 
+--- Hold a change for a code use reported just after it.
+--- @private
+function Lock:_hold(held)
+  self.held = held
+  SetTimer(self.holdTimer, Sources.HOLD_MS, function()
+    self:_release()
+  end)
+end
+
 --- Tell the proxy of the change held for its source, if one is.
 --- @private
 function Lock:_release()
@@ -532,7 +554,12 @@ function Lock:_release()
   end
   self.held = nil
   CancelTimer(self.holdTimer)
-  self.proxy:status(false, held.params)
+  if held.set then
+    local label = Types.LABEL[held.status]
+    self.proxy:status(true, { LOCK_STATUS = held.params.LOCK_STATUS, LAST_ACTION_DESCRIPTION = label })
+  else
+    self.proxy:status(false, held.params)
+  end
 end
 
 --- @private
