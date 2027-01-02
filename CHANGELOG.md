@@ -1,5 +1,21 @@
 # Changelog
 
+## v2027010101-beta.1 - 2027-01-01
+
+### Fixed
+
+- **Manage Lock** treats the PIN shown when you opened **Users** as unchanged
+  when you edit a name or enable or disable a user. After saving, a second edit
+  can use the updated record while the list refreshes.
+- Long names in lock activity no longer end with a partial UTF-8 character.
+
+### Changed
+
+- When the bolt position becomes known again after an unknown reading, Navigator
+  may take up to one second to show the recovered position.
+- Updated the shared driver template to v0.10.34 and the lock library to
+  revision `59374f3`.
+
 ## v2026122201-beta.1 - 2026-12-22
 
 ### Changed
